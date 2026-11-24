@@ -35,6 +35,8 @@ ADMIN_IDS = [int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()]
 DB_CHANNEL_ID_STR = os.getenv("DB_CHANNEL_ID")
 DB_CHANNEL_ID = int(DB_CHANNEL_ID_STR) if DB_CHANNEL_ID_STR and DB_CHANNEL_ID_STR.strip().lstrip('-').isdigit() else None
 PERMITTED_USERS_FILE = "permitted_users.txt"
+# How long (seconds) to wait for the user to send a video file for --vmux
+VMUX_TIMEOUT = int(os.getenv("VMUX_TIMEOUT", "900"))
 
 # Create the Client
 app = Client(
@@ -488,6 +490,93 @@ def smart_mux_audio(target_file, source_file, selected_tracks):
     except Exception as e:
         logging.error(f"Error in smart_mux_audio: {e}")
         return False
+
+
+def probe_video_streams(input_file):
+    """Returns the real video streams in a file (cover art / attached pictures are skipped)."""
+    try:
+        command = [
+            "ffprobe", "-v", "quiet", "-print_format", "json",
+            "-show_streams", "-select_streams", "v", input_file
+        ]
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode != 0:
+            logging.error(f"ffprobe failed: {result.stderr.decode(errors='replace')}")
+            return []
+        data = json.loads(result.stdout.decode(errors='replace'))
+        streams = []
+        for stream in data.get("streams", []):
+            if stream.get("disposition", {}).get("attached_pic") == 1:
+                continue
+            streams.append({
+                "index": stream.get("index", 0),
+                "codec": stream.get("codec_name", "unknown"),
+                "width": stream.get("width"),
+                "height": stream.get("height"),
+            })
+        return streams
+    except Exception as e:
+        logging.error(f"Error probing video streams: {e}")
+        return []
+
+
+def probe_duration(input_file) -> Optional[float]:
+    """Returns the container duration in seconds, or None if it can't be read."""
+    try:
+        command = [
+            "ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", input_file
+        ]
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return float(result.stdout.decode().strip())
+    except (ValueError, TypeError):
+        return None
+    except Exception as e:
+        logging.error(f"Error probing duration: {e}")
+        return None
+
+
+def mux_replace_video(target_file, video_source_file) -> Tuple[bool, str]:
+    """
+    Replaces the video in target_file with the video track(s) from video_source_file.
+    - Video comes from the source file (its audio, subtitles, chapters and attachments are ignored).
+    - Audio, subtitles, chapters, attachments (fonts, cover) and tags are kept from the target.
+    - If the target has no video (downloaded with --novids), the video is simply added.
+    Uses mkvmerge so MKV fonts/attachments and track names survive unchanged.
+    Returns (success, message).
+    """
+    temp_output = f"{target_file}.vmux.mkv"
+    try:
+        command = [
+            "mkvmerge", "-o", temp_output,
+            # Input 1: user's video file -> video only
+            "--no-audio", "--no-subtitles", "--no-attachments",
+            "--no-chapters", "--no-global-tags", "--no-buttons",
+            video_source_file,
+            # Input 2: downloaded file -> everything except video
+            "--no-video",
+            target_file,
+        ]
+        logging.info(f"Running video mux: {' '.join(command)}")
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # mkvmerge: 0 = OK, 1 = OK with warnings, 2 = error
+        if result.returncode not in (0, 1) or not os.path.exists(temp_output):
+            output = (result.stdout + result.stderr).decode(errors='replace')
+            logging.error(f"mkvmerge video mux failed:\n{output}")
+            if os.path.exists(temp_output):
+                os.remove(temp_output)
+            last_line = output.strip().splitlines()[-1] if output.strip() else "unknown error"
+            return False, last_line
+        if result.returncode == 1:
+            logging.warning(f"mkvmerge video mux warnings:\n{result.stdout.decode(errors='replace')}")
+        os.replace(temp_output, target_file)
+        logging.info(f"Successfully muxed video into: {target_file}")
+        return True, "ok"
+    except Exception as e:
+        logging.error(f"Error in mux_replace_video: {e}")
+        if os.path.exists(temp_output):
+            os.remove(temp_output)
+        return False, str(e)
 
 
 def build_track_selection_ui(audio_tracks, selected_indices, task_id):
@@ -983,6 +1072,17 @@ async def process_download_task(client, message, anime_id: str, other_options: s
         anime_id = re.sub(r'\s+', ' ', anime_id)
         other_options = re.sub(r'--ontop', '', other_options, flags=re.IGNORECASE).strip()
         other_options = re.sub(r'\s+', ' ', other_options)
+
+    # Detect and strip --vmux (bot-only flag: ask for a video file after download)
+    combined_check = f"{anime_id} {other_options}".lower()
+    use_vmux = '--vmux' in combined_check
+    if use_vmux:
+        anime_id = re.sub(r'\s+', ' ', re.sub(r'--vmux', '', anime_id, flags=re.IGNORECASE)).strip()
+        other_options = re.sub(r'\s+', ' ', re.sub(r'--vmux', '', other_options, flags=re.IGNORECASE)).strip()
+
+    # If the ID slot only held a bot flag (e.g. "/anidl --vmux GRDQNQ9VR"), take the next token as the ID
+    if not anime_id and other_options:
+        anime_id, _, other_options = other_options.partition(' ')
     
     full_args_str = f"{anime_id} {other_options}".strip()
     
@@ -1146,6 +1246,87 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                     if os.path.exists(full_sub_file):
                         os.remove(full_sub_file)
                 
+                # --- Video Muxing (--vmux): wait for user to send a video file ---
+                if use_vmux:
+                    active_tasks[task_id]['renamed_file'] = renamed_file
+
+                    existing_video = probe_video_streams(renamed_file)
+                    if existing_video:
+                        v = existing_video[0]
+                        existing_line = f"📁 Downloaded video: **{v['codec'].upper()} {v['width']}x{v['height']}** (will be replaced)\n"
+                    else:
+                        existing_line = "📁 Downloaded file has **no video** (will be added)\n"
+
+                    skip_keyboard = InlineKeyboardMarkup([[
+                        InlineKeyboardButton("⏭ Skip — upload without new video", callback_data=f"vmxs_{task_id}")
+                    ]])
+                    await safe_edit_message(
+                        status_message,
+                        "🎬 **Send the video file to mux in**\n\n"
+                        f"{existing_line}"
+                        "• Supported: `.mkv`, `.mp4`, `.m4v`, `.ts`, `.webm`, `.avi`, `.mov`, `.h264`, `.h265`, `.hevc`\n"
+                        "• Only the **video** track is taken from your file.\n"
+                        "• Audio, subtitles, fonts and chapters are kept from the download.\n"
+                        "• Max size: 2 GB (Telegram limit).\n\n"
+                        f"⏰ You have **{VMUX_TIMEOUT // 60} minutes** to send the file.",
+                        reply_markup=skip_keyboard
+                    )
+
+                    video_future = asyncio.get_event_loop().create_future()
+                    active_tasks[task_id]['video_future'] = video_future
+                    active_tasks[task_id]['chat_id'] = message.chat.id
+                    active_tasks[task_id]['user_id'] = message.from_user.id
+                    active_tasks[task_id]['status'] = 'waiting_video_file'
+
+                    video_source_path = None
+                    try:
+                        # shield() keeps the future alive if we time out while the file is still being received
+                        video_source_path = await asyncio.wait_for(asyncio.shield(video_future), timeout=VMUX_TIMEOUT)
+                    except asyncio.TimeoutError:
+                        if active_tasks[task_id].get('status') == 'receiving_video':
+                            # The user sent the file in time; wait for the bot to finish downloading it
+                            video_source_path = await video_future
+                        else:
+                            video_future.cancel()
+                            await safe_edit_message(status_message, f"⏰ No video file received ({VMUX_TIMEOUT // 60} min timeout). Continuing without new video.", reply_markup=None)
+
+                    active_tasks[task_id]['status'] = 'muxing_video'
+                    if video_source_path:
+                        new_video = probe_video_streams(video_source_path)
+                        if not new_video:
+                            await safe_edit_message(status_message, "⚠️ No video track found in your file. Continuing without new video.", reply_markup=None)
+                        else:
+                            nv = new_video[0]
+                            await safe_edit_message(
+                                status_message,
+                                f"🔧 Muxing **{nv['codec'].upper()} {nv['width']}x{nv['height']}** video into the file...",
+                                reply_markup=None
+                            )
+                            target_duration = probe_duration(renamed_file)
+                            source_duration = probe_duration(video_source_path)
+                            ok, mux_msg = await asyncio.get_running_loop().run_in_executor(
+                                None, mux_replace_video, renamed_file, video_source_path
+                            )
+                            if ok:
+                                result_text = f"✅ Video muxed successfully! ({nv['codec'].upper()} {nv['width']}x{nv['height']})"
+                                if target_duration and source_duration and abs(target_duration - source_duration) > 2:
+                                    result_text += (
+                                        f"\n\n⚠️ Length mismatch: your video is {progress_utils.human_time(source_duration)}, "
+                                        f"the download is {progress_utils.human_time(target_duration)}. Audio/subs may be out of sync."
+                                    )
+                                await safe_edit_message(status_message, result_text, reply_markup=None)
+
+                                # Update the resolution shown in the Telegram file name
+                                if nv.get('height'):
+                                    dn = active_tasks[task_id].get('display_name')
+                                    if dn:
+                                        active_tasks[task_id]['display_name'] = re.sub(r'\b\d{3,4}p\b', f"{nv['height']}p", dn)
+                            else:
+                                await safe_edit_message(status_message, f"⚠️ Video muxing failed: `{mux_msg}`\nContinuing without new video.", reply_markup=None)
+
+                        if os.path.exists(video_source_path):
+                            os.remove(video_source_path)
+
                 # --- Audio Muxing for /smux: wait for user to send audio source file ---
                 if is_smux_command:
                     # Store renamed_file so callbacks can access it
@@ -1566,7 +1747,8 @@ async def help_command(client, message):
         "`/sign [id]` - Download with sign subtitles only\n"
         "`/sign [id] --ontop` - Include 'On Top' style matching\n"
         "`/smux [id]` - Download with sign subs + audio muxing\n"
-        "`/animux [id]` - Download + audio mux (no sign subs)\n\n"
+        "`/animux [id]` - Download + audio mux (no sign subs)\n"
+        "`--vmux` - Add to any command to mux in your own video file after download\n\n"
         "📋 **Queue Management**\n"
         "`/queue` - View download queue\n"
         "`/cancel [task_id]` - Cancel a task by ID\n\n"
@@ -1729,6 +1911,116 @@ async def handle_audio_source_file(client, message):
     except Exception as e:
         logging.error(f"Error downloading audio source file: {e}")
         await message.reply_text(f"❌ Failed to download the file: {e}")
+
+
+@app.on_message((filters.document | filters.video) & filters.create(
+    lambda _, __, msg: msg.from_user is not None and any(
+        t.get('status') == 'waiting_video_file' and
+        t.get('chat_id') == msg.chat.id and
+        t.get('user_id') == msg.from_user.id
+        for t in active_tasks.values()
+    )
+))
+async def handle_video_source_file(client, message):
+    """Handles receiving a video file for the --vmux flag."""
+    if not is_permitted(message.from_user.id):
+        return
+
+    matching_task_id = None
+    for tid, tinfo in active_tasks.items():
+        if (tinfo.get('status') == 'waiting_video_file' and
+            tinfo.get('chat_id') == message.chat.id and
+            tinfo.get('user_id') == message.from_user.id):
+            matching_task_id = tid
+            break
+    if matching_task_id is None:
+        return
+
+    media = message.document or message.video
+    if not media:
+        return
+
+    file_name = getattr(media, 'file_name', None) or ""
+    if not file_name:
+        mime = getattr(media, 'mime_type', '') or ''
+        mime_ext_map = {
+            'video/x-matroska': '.mkv', 'video/mp4': '.mp4', 'video/x-m4v': '.m4v',
+            'video/mp2t': '.ts', 'video/webm': '.webm', 'video/x-msvideo': '.avi',
+            'video/quicktime': '.mov',
+        }
+        file_name = f"vmux_source_{matching_task_id}{mime_ext_map.get(mime, '.mkv')}"
+
+    allowed_exts = ('.mkv', '.mp4', '.m4v', '.ts', '.webm', '.avi', '.mov', '.h264', '.264', '.h265', '.265', '.hevc')
+    if not file_name.lower().endswith(allowed_exts):
+        await message.reply_text(
+            "⚠️ Unsupported video format.\n\n"
+            "Supported: `.mkv`, `.mp4`, `.m4v`, `.ts`, `.webm`, `.avi`, `.mov`, `.h264`, `.h265`, `.hevc`"
+        )
+        return
+
+    task_info = active_tasks[matching_task_id]
+    status_message = task_info.get('status_message')
+    video_future = task_info.get('video_future')
+    task_info['status'] = 'receiving_video'
+
+    # Keep only safe characters in the on-disk name
+    safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', file_name)
+    video_source_path = os.path.abspath(os.path.join(VIDEO_DIR, f"vmux_video_{matching_task_id}_{safe_name}"))
+    total_size = getattr(media, 'file_size', 0) or 0
+    start_time = time.time()
+    last_edit = {'t': 0.0}
+
+    async def download_progress(current, total):
+        now = time.time()
+        if now - last_edit['t'] < 5 and current != total:
+            return
+        last_edit['t'] = now
+        total = total or total_size
+        pct = (current / total * 100) if total else 0
+        elapsed = now - start_time
+        speed = current / elapsed if elapsed > 0 else 0
+        await safe_edit_message(
+            status_message,
+            f"📥 **Receiving your video:** `{file_name}`\n"
+            f"{progress_utils.render_anime_bar(pct, width=15)}\n"
+            f"{pct:.1f}% — {current / 1024 ** 2:.1f} / {total / 1024 ** 2:.1f} MB — {speed / 1024 ** 2:.2f} MB/s",
+            reply_markup=None
+        )
+
+    try:
+        downloaded_path = await message.download(file_name=video_source_path, progress=download_progress)
+        if video_future and not video_future.done():
+            video_future.set_result(downloaded_path or video_source_path)
+            await message.reply_text(f"✅ Video file received: `{file_name}`")
+        else:
+            await message.reply_text("❌ No task waiting for this file or it has expired.")
+            if os.path.exists(video_source_path):
+                os.remove(video_source_path)
+    except Exception as e:
+        logging.error(f"Error downloading video source file: {e}")
+        await message.reply_text(f"❌ Failed to download the video file: {e}")
+        if video_future and not video_future.done():
+            video_future.set_result(None)
+
+
+@app.on_callback_query(filters.regex(r"^vmxs_(\d+)$"))
+async def vmux_skip_callback(client, callback_query: CallbackQuery):
+    """Skips the --vmux step and continues the task without a new video."""
+    task_id = int(callback_query.matches[0].group(1))
+    task_info = active_tasks.get(task_id)
+    if not task_info or task_info.get('status') != 'waiting_video_file':
+        await callback_query.answer("❌ Task not found or not waiting for a video.")
+        return
+    if not is_permitted(callback_query.from_user.id):
+        await callback_query.answer("❌ You are not authorized.")
+        return
+    video_future = task_info.get('video_future')
+    if video_future and not video_future.done():
+        video_future.set_result(None)
+        await callback_query.answer("⏭ Skipping video mux.")
+        await safe_edit_message(task_info.get('status_message'), "⏭ Video mux skipped. Continuing...", reply_markup=None)
+    else:
+        await callback_query.answer("❌ Already handled or expired.")
 
 
 @app.on_callback_query(filters.regex(r"^smxt_(\d+)_(\d+)$"))
@@ -1914,7 +2206,12 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
             "**How it works:**\n"
             "1. Bot downloads and formats the anime video.\n"
             "2. Bot requests you to send the custom audio file.\n"
-            "3. You choose tracks or specify language, and the bot muxes it in!"
+            "3. You choose tracks or specify language, and the bot muxes it in!\n\n"
+            "🎬 **Video Muxing (`--vmux`)**\n"
+            "Add `--vmux` to any download command. After the download, send your own video file "
+            "and the bot replaces the video track, keeping audio, subs and chapters.\n"
+            "Add `--novids` to skip downloading Crunchyroll's video entirely.\n"
+            "Example: `/anidl GRDQNQ9VR -e 1 --novids --vmux`"
         )
         keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data="help_back")]])
         await callback_query.edit_message_text(text, reply_markup=keyboard)
@@ -1950,7 +2247,8 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
             "`/sign [id]` - Download with sign subtitles only\n"
             "`/sign [id] --ontop` - Include 'On Top' style matching\n"
             "`/smux [id]` - Download with sign subs + audio muxing\n"
-            "`/animux [id]` - Download + audio mux (no sign subs)\n\n"
+            "`/animux [id]` - Download + audio mux (no sign subs)\n"
+            "`--vmux` - Add to any command to mux in your own video file after download\n\n"
             "📋 **Queue Management**\n"
             "`/queue` - View download queue\n"
             "`/cancel [task_id]` - Cancel a task by ID\n\n"
@@ -2032,7 +2330,14 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
             "1. Run the command. Once download is complete, the bot will ask for an audio file.\n"
             "2. Send your custom audio file (.mkv, .mp4, .mka, .aac, .m4s, .mp3, etc.).\n"
             "3. Toggle the tracks you want to keep using the inline buttons.\n"
-            "4. Click **Done — Proceed** to mux them together."
+            "4. Click **Done — Proceed** to mux them together.\n\n"
+            "🎬 **Video Muxing (`--vmux`)**\n"
+            "• Works with any command: `/anidl`, `/hidive`, `/sign`, `/smux`, `/animux`.\n"
+            "• After the download, send your video file (.mkv, .mp4, .ts, .hevc, etc., up to 2 GB).\n"
+            "• Only the video track is taken from your file; audio, subs, fonts and chapters stay from the download.\n"
+            "• Add `--novids` to skip downloading the video from the service.\n"
+            "• Example: `/smux GRDQNQ9VR -e 1 --novids --vmux`\n"
+            "• Tap **Skip** if you change your mind."
         )
         keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data="menu_help")]])
         await callback_query.edit_message_text(text, reply_markup=keyboard)
