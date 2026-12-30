@@ -15,6 +15,7 @@ The bot introduces itself as **ANILA** in Telegram.
 - [How it works](#how-it-works)
 - [Commands](#commands)
 - [Bot flags](#bot-flags)
+- [aniDL episode ranges and options](#commands)
 - [Requirements](#requirements)
 - [Configuration](#configuration)
 - [Running with Docker](#running-with-docker)
@@ -89,14 +90,33 @@ The bot introduces itself as **ANILA** in Telegram.
 
 | Option | Meaning |
 | --- | --- |
-| `-e 1-12` | Episode range (`-e 5` for a single episode) |
+| `-e 1-12` | Download episodes 1 through 12 |
+| `-e 1,3,5` | Download selected episodes |
+| `-e S1-4` | Download special episodes S1 through S4 |
+| `--all` | Download every episode in the selected show |
+| `--but 5-8` | Download everything except episodes 5 through 8 |
 | `-q 0` | Quality level, `0` = best available |
 | `--dubLang jpn eng` | Audio languages to download |
+| `--allDubs` | Download all available dubs |
+| `--dlsubs en hi` | Download selected subtitle languages |
 | `--novids` | Skip the video (useful with `--vmux`) |
 
-See the [aniDL documentation](https://github.com/cornsnaker/multi-downloader-nx/blob/master/docs/DOCUMENTATION.md)
-for every option. If the first argument starts with `-`, the whole argument string is passed to aniDL unchanged,
-for example `/anidl --service crunchy --srz GRDQNQ9VR -e 1`.
+**Episode selection examples** (the values after `-e` are passed directly to aniDL):
+
+```text
+/anidl GRDQNQ9VR -e 1-12
+/anidl GRDQNQ9VR -e 1,3,5,8
+/anidl GRDQNQ9VR -e S1-4
+/hidive 12345 -e 1-6
+```
+
+The same range syntax works with `/sign`, `/smux` and `/animux`. `--but` excludes the specified episode selection;
+`--all` selects the whole show. Special-episode selection uses the `S` prefix shown above.
+
+See [ANIDL_OPTIONS.md](docs/ANIDL_OPTIONS.md) for a practical option reference and the
+[upstream aniDL documentation](https://github.com/anidl/multi-downloader-nx/blob/master/docs/DOCUMENTATION.md)
+for the complete, version-specific CLI reference. If the first argument starts with `-`, the whole argument string
+is passed to aniDL, for example `/anidl --service crunchy --srz GRDQNQ9VR -e 1`.
 
 ### Queue and info
 
