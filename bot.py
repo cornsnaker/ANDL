@@ -2310,7 +2310,10 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
             "`-e S1-4` - Download specials S1 through S4\n"
             "`--all` - Download every episode\n"
             "`--but 5-8` - Download all except episodes 5 through 8\n"
-            "`-q 0` - Best available quality\n\n"
+            "`-q 0` - Best available quality\n"
+            "`--dubLang jpn eng hin` - Request Japanese, English and Hindi audio\n"
+            "`--dlsubs all` - Request all available subtitle languages\n\n"
+            "**Language policy:** Hindi is requested only for Crunchyroll; tracks are downloaded only when available.\n\n"
             "**Get Series ID:**\n"
             "Copy from Crunchyroll URL after `/series/`"
         )
@@ -2329,7 +2332,10 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
             "`-e S1-4` - Download specials S1 through S4\n"
             "`--all` - Download every episode\n"
             "`--but 5-8` - Download all except episodes 5 through 8\n"
-            "`-s 2` - Season number\n\n"
+            "`-s 2` - Season number\n"
+            "`--dubLang jpn eng` - Request Japanese and English audio\n"
+            "`--dlsubs all` - Request all available subtitle languages\n\n"
+            "**Language policy:** HIDIVE Hindi is not requested.\n\n"
             "**Get Series ID:**\n"
             "Copy from HIDIVE URL"
         )
