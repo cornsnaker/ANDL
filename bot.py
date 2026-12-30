@@ -1756,6 +1756,7 @@ async def help_command(client, message):
     """Sends a help message with command reference and navigation buttons."""
     help_text = (
         "❓ **Help - Command Reference**\n\n"
+        "Choose a button below for the full Crunchyroll, HIDIVE, sign-subtitle or muxing guide.\n\n"
         "📥 **Download Commands**\n"
         "`/anidl [id]` - Download from Crunchyroll\n"
         "`/hidive [id]` - Download from HIDIVE\n"
@@ -1790,6 +1791,18 @@ async def help_command(client, message):
     ])
 
     await message.reply_text(help_text, reply_markup=keyboard)
+
+
+@app.on_message(filters.command("auto"))
+async def auto_command(client, message):
+    """Explain the current availability of automatic downloads."""
+    await message.reply_text(
+        "🤖 **Automatic Downloads**\n\n"
+        "The /auto feature is not implemented in this version yet.\n"
+        "No automatic subscriptions or scheduled downloads are active.\n\n"
+        "For now, use /anidl or /hidive to start a download manually. "
+        "Use /help to see the available options."
+    )
 
 
 @app.on_message(filters.command(["anidl", "sign", "hidive", "smux", "animux"]))
@@ -2187,10 +2200,21 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
     if data == "menu_cr":
         text = (
             "📥 **Crunchyroll Download**\n\n"
-            "**Command:** `/anidl [series_id] [options]`\n\n"
+            "**Usage:** `/anidl [series_id] [options]`\n\n"
             "**Example:**\n"
             "`/anidl GRDQNQ9VR -e 1-12`\n\n"
-            "Get series ID from Crunchyroll URL."
+            "**Common Options:**\n"
+            "`-e 1-12` - Download episodes 1 through 12\n"
+            "`-e 5` - Download one episode\n"
+            "`-e 1,3,5` - Download selected episodes\n"
+            "`-e S1-4` - Download specials S1 through S4\n"
+            "`--all` - Download every episode\n"
+            "`--but 5-8` - Download all except episodes 5 through 8\n"
+            "`-q 0` - Best available quality\n"
+            "`--dubLang jpn eng hin` - Request Japanese, English and Hindi audio\n"
+            "`--dlsubs all` - Request all available subtitle languages\n\n"
+            "**Language policy:** Hindi is requested only for Crunchyroll; tracks are downloaded only when available.\n\n"
+            "**Get Series ID:** Copy it from the Crunchyroll URL after `/series/`."
         )
         keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data="help_back")]])
         await callback_query.edit_message_text(text, reply_markup=keyboard)
@@ -2198,10 +2222,20 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
     elif data == "menu_hd":
         text = (
             "📥 **HIDIVE Download**\n\n"
-            "**Command:** `/hidive [series_id] [options]`\n\n"
+            "**Usage:** `/hidive [series_id] [options]`\n\n"
             "**Example:**\n"
             "`/hidive 12345 -e 1-6`\n\n"
-            "Get series ID from HIDIVE URL."
+            "**Common Options:**\n"
+            "`-e 1-6` - Download episodes 1 through 6\n"
+            "`-e 1,3,5` - Download selected episodes\n"
+            "`-e S1-4` - Download specials S1 through S4\n"
+            "`--all` - Download every episode\n"
+            "`--but 5-8` - Download all except episodes 5 through 8\n"
+            "`-s 2` - Select season 2\n"
+            "`--dubLang jpn eng` - Request Japanese and English audio\n"
+            "`--dlsubs all` - Request all available subtitle languages\n\n"
+            "**Language policy:** HIDIVE Hindi is not requested.\n\n"
+            "**Get Series ID:** Copy it from the HIDIVE URL."
         )
         keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back", callback_data="help_back")]])
         await callback_query.edit_message_text(text, reply_markup=keyboard)
