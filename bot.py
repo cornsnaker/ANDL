@@ -37,6 +37,10 @@ DB_CHANNEL_ID = int(DB_CHANNEL_ID_STR) if DB_CHANNEL_ID_STR and DB_CHANNEL_ID_ST
 PERMITTED_USERS_FILE = "permitted_users.txt"
 # How long (seconds) to wait for the user to send a video file for --vmux
 VMUX_TIMEOUT = int(os.getenv("VMUX_TIMEOUT", "900"))
+# Maximum number of active + queued download tasks.
+MAX_QUEUE_SIZE = max(1, int(os.getenv("MAX_QUEUE_SIZE", "20")))
+# Keep Telegram error replies below Telegram's message length limit.
+MAX_TELEGRAM_ERROR_CHARS = 3500
 
 # Create the Client
 app = Client(
@@ -380,7 +384,7 @@ def probe_audio_tracks(input_file):
             "ffprobe", "-v", "quiet", "-print_format", "json",
             "-show_streams", "-select_streams", "a", input_file
         ]
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
         if result.returncode != 0:
             logging.error(f"ffprobe failed: {result.stderr.decode(errors='replace')}")
             return []
@@ -484,7 +488,7 @@ def smart_mux_audio(target_file, source_file, selected_tracks):
         command.append(temp_output)
 
         logging.info(f"Running smart smux: {' '.join(command)}")
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
         if result.returncode != 0:
             logging.error(f"FFmpeg smart smux failed: {result.stderr.decode(errors='replace')}")
             if os.path.exists(temp_output):
@@ -507,7 +511,7 @@ def probe_video_streams(input_file):
             "ffprobe", "-v", "quiet", "-print_format", "json",
             "-show_streams", "-select_streams", "v", input_file
         ]
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
         if result.returncode != 0:
             logging.error(f"ffprobe failed: {result.stderr.decode(errors='replace')}")
             return []
@@ -535,7 +539,7 @@ def probe_duration(input_file) -> Optional[float]:
             "ffprobe", "-v", "quiet", "-show_entries", "format=duration",
             "-of", "default=noprint_wrappers=1:nokey=1", input_file
         ]
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
         return float(result.stdout.decode().strip())
     except (ValueError, TypeError):
         return None
@@ -566,7 +570,7 @@ def mux_replace_video(target_file, video_source_file) -> Tuple[bool, str]:
             target_file,
         ]
         logging.info(f"Running video mux: {' '.join(command)}")
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
         # mkvmerge: 0 = OK, 1 = OK with warnings, 2 = error
         if result.returncode not in (0, 1) or not os.path.exists(temp_output):
             output = (result.stdout + result.stderr).decode(errors='replace')
@@ -625,7 +629,7 @@ def extract_sign_subtitles(input_file, output_sub_file, use_ontop=False):
         extract_command = [
             "ffmpeg", "-y", "-i", input_file, "-map", "0:s:0", "-c:s", "ass", output_sub_file
         ]
-        result = subprocess.run(extract_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(extract_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
         
         if result.returncode != 0:
             logging.error(f"FFmpeg extraction failed for {input_file}: {result.stderr.decode()}")
@@ -718,7 +722,7 @@ def add_sign_subtitles(input_file, sign_sub_file):
             "--language", "0:eng", "--track-name", "0:English Sign", "--default-track", "0:yes", sign_sub_file
         ]
         logging.info(f"Running mkvmerge command: {' '.join(command)}")
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
 
         if result.returncode != 0:
             logging.error(f"mkvmerge failed:\n{result.stderr.decode()}")
@@ -740,7 +744,7 @@ def mux_with_chapters(input_file, chapters_file):
     """Mux the file with chapters."""
     output_file = f"{os.path.splitext(input_file)[0]}_muxed.mkv"
     command = ["mkvmerge", "-o", output_file, input_file, "--chapters", chapters_file]
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=1800)
     return result, output_file
 
 async def progress(current: int, total: int, message, filename: str, start_time: float, task_id: int):
@@ -1225,7 +1229,7 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                     full_extract_cmd = [
                         "ffmpeg", "-y", "-i", renamed_file, "-map", "0:s:0", "-c:s", "ass", full_sub_file
                     ]
-                    subprocess.run(full_extract_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    subprocess.run(full_extract_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
                     
                     sign_sub_file = f"{os.path.splitext(renamed_file)[0]}_sign.ass"
                     if extract_sign_subtitles(renamed_file, sign_sub_file, use_ontop=use_ontop):
@@ -1614,7 +1618,10 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                 with open(log_file_path, "r", encoding="utf-8") as f:
                     stderr = f.read()
             logging.error(f"Download command failed for task `{task_id}`: {stderr}")
-            await safe_edit_message(status_message, f"❌ Error during download for task `{task_id}`:\n{stderr}", reply_markup=None)
+            telegram_error = stderr[-MAX_TELEGRAM_ERROR_CHARS:]
+            if len(stderr) > MAX_TELEGRAM_ERROR_CHARS:
+                telegram_error = "… earlier output omitted …\n" + telegram_error
+            await safe_edit_message(status_message, f"❌ Error during download for task `{task_id}`:\n{telegram_error}", reply_markup=None)
     except asyncio.CancelledError:
         await safe_edit_message(status_message, f"❌ **Task `{task_id}` was cancelled.**", reply_markup=None)
     except Exception as e:
@@ -1791,6 +1798,12 @@ async def add_to_queue(client, message):
     global task_counter
     if not is_permitted(message.from_user.id):
         await message.reply_text("❌ You are not authorized to use this bot.")
+        return
+
+    if len(active_tasks) >= MAX_QUEUE_SIZE:
+        await message.reply_text(
+            f"⚠️ The download queue is full ({MAX_QUEUE_SIZE} active/queued tasks). Please try again later."
+        )
         return
 
     if len(message.command) < 2:
