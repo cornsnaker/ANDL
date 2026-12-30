@@ -197,6 +197,7 @@ VIDEO_DIR=./videos
 LOGS_DIR=./logs
 CHAPTERS_FILE=./chapters.txt
 VMUX_TIMEOUT=900
+MAX_QUEUE_SIZE=20
 ```
 
 | Variable | Default | Description |
@@ -212,6 +213,7 @@ VMUX_TIMEOUT=900
 | `LOGS_DIR` | `./logs` | aniDL log output. It is emptied after every task. |
 | `CHAPTERS_FILE` | `./chapters.txt` | Optional MKVToolNix chapters file muxed into every upload |
 | `VMUX_TIMEOUT` | `900` | Seconds to wait for a `--vmux` video file |
+| `MAX_QUEUE_SIZE` | `20` | Maximum number of active and queued download tasks |
 
 aniDL's own defaults (quality, dub and subtitle languages, file-name template) are in `config/cli-defaults.yml`.
 Keep the `videos/` output path in `config/dir-path.yml` as it is, because the bot looks for the finished `.mkv` there.
