@@ -1,0 +1,27 @@
+# Secrets and authentication material
+.env
+.env.*
+!.env.example
+*.session
+*.session-journal
+*.wvd
+*.pem
+*.key
+widevine/
+playready/
+config/
+
+# Runtime state and downloaded media
+videos/
+logs/
+permitted_users.txt
+anime_bot.session*
+
+# Local tools, caches and version-control metadata
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.git/
+.gitignore
+.DS_Store
