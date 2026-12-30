@@ -10,8 +10,6 @@ https://github.com/anidl/multi-downloader-nx/blob/master/docs/DOCUMENTATION.md
 
 ## Episode ranges and selections
 
-Use `-e` or `--episode` to select episodes:
-
 | Input | Meaning |
 | --- | --- |
 | `-e 5` | One episode |
@@ -21,7 +19,7 @@ Use `-e` or `--episode` to select episodes:
 | `--all` | Every episode in the selected show |
 | `--but 5-8` | Everything except episodes 5 through 8 |
 
-Examples for the supported bot commands:
+Examples:
 
 ```text
 /anidl GRDQNQ9VR -e 1-12
@@ -33,30 +31,48 @@ Examples for the supported bot commands:
 /animux GRDQNQ9VR -e 1-12
 ```
 
-For HIDIVE, the bot adds the `--hidive` service flag. The range syntax itself is
-handled by aniDL. Do not combine `--all` with an explicit `-e` selection unless
-you specifically intend aniDL's documented exclusion/selection behavior.
+The bot adds the HIDIVE service flag for `/hidive`. Range parsing is handled by aniDL.
 
-## Common quality, language and subtitle options
+## Provider language profiles
+
+The following are the requested ANDL automation profiles, not a guarantee that a provider has every track on every episode.
+
+| Provider | Audio request | Subtitle request |
+| --- | --- | --- |
+| Crunchyroll | `--dubLang jpn eng hin` | `--dlsubs all` |
+| HIDIVE | `--dubLang jpn eng` | `--dlsubs all` |
+
+HIDIVE Hindi is intentionally excluded. For Crunchyroll, Hindi and English dubs may arrive later than Japanese; the automatic-release design calls for per-language availability checks and retries. The automatic monitor itself is not implemented yet.
+
+aniDL's documented language identifiers include `jpn`, `eng` and `hin`; subtitle language identifiers include `all`, `en`, `hi`, `ja` and other provider-supported values. The actual available tracks are determined by the provider and episode.
+
+## Common quality, subtitle and performance options
 
 | Option | Purpose |
 | --- | --- |
 | `-q 0` | Use the maximum available quality |
-| `--dubLang jpn eng hin` | Select audio languages |
-| `--allDubs` | Download every available dub |
-| `--dlsubs en hi` | Download selected subtitle languages |
-| `--hslang en` | Select a hard-subtitle language (Crunchyroll) |
-| `--dlFonts` | Download subtitle fonts (Crunchyroll) |
+| `--dlsubs all` | Request all subtitle languages exposed by the service |
+| `--dlsubs en hi ja` | Request selected subtitle languages |
+| `--hslang hi` | Select a Crunchyroll hard-subtitle language |
+| `--dlFonts` | Download Crunchyroll subtitle fonts |
 | `--chapters` | Fetch chapters where supported |
 | `--noaudio` | Skip audio |
 | `--nosubs` | Skip subtitles |
 | `--novids` | Skip video |
 | `--dlVideoOnce` | Reuse the best video for multi-language downloads (Crunchyroll) |
 
-Language tags depend on the service and the available tracks. Refer to the
-upstream documentation for the supported values.
+## Search and metadata options
 
-## Download performance and playback endpoints
+| Option | Purpose |
+| --- | --- |
+| `--search "title"` | Search a provider catalogue |
+| `--search-type series` | Search Crunchyroll series listings |
+| `--new` | Get the last-updated series list |
+| `--show-raw ID` | Get raw Crunchyroll show data |
+| `--season-raw ID` | Get raw Crunchyroll season data |
+| `--raw` / `--rawoutput path` | Raw API output where supported; documented as work in progress |
+
+## Download performance
 
 | Option | Purpose |
 | --- | --- |
@@ -68,11 +84,7 @@ upstream documentation for the supported values.
 | `-x 1` | Select downloader server |
 | `--proxy http://127.0.0.1:1080` | Use a proxy for geo-related endpoints |
 
-Increase part count gradually and test your connection/provider. A proxy is not
-automatically used for every request; `--proxyAll` changes that behavior and
-is discouraged by upstream documentation.
-
-## Muxing and output options
+## Muxing and output
 
 | Option | Purpose |
 | --- | --- |
@@ -86,6 +98,16 @@ is discouraged by upstream documentation.
 | `--defaultAudio eng` | Set the default audio track |
 | `--defaultSub eng` | Set the default subtitle track |
 
+## Archive options
+
+| Option | Purpose |
+| --- | --- |
+| `--addArchive` | Add the selected series/season to aniDL's archive |
+| `--downloadArchive` | Download archived shows |
+
+Archive behavior is managed by aniDL. It is not a substitute for ANDL's planned
+per-episode/per-language state tracking.
+
 ## Bot-specific flags
 
 - `--vmux`: ANILA asks you for a replacement video file after aniDL finishes.
@@ -95,6 +117,6 @@ These are not aniDL CLI flags; ANILA removes them before starting aniDL.
 
 ## Important
 
-Options can differ between aniDL versions and services. This reference follows the
-upstream documentation linked above; consult that page before using less common
-flags. Only use the downloader with content and accounts you are authorized to access.
+Options can differ between aniDL versions and services. This reference follows
+the upstream documentation; consult that page before using less common flags.
+Only use the downloader with content and accounts you are authorized to access.
