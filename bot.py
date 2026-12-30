@@ -111,6 +111,13 @@ def is_permitted(user_id: int) -> bool:
     """Checks if a user is permitted to use the bot."""
     return user_id in [OWNER_ID] + ADMIN_IDS or user_id in get_permitted_users()
 
+
+def can_manage_task(task_info: Dict[str, Any], user_id: int) -> bool:
+    """Allow a task owner or bot owner/admin to operate on a task."""
+    if not is_permitted(user_id):
+        return False
+    return task_info.get('user_id') == user_id or user_id in [OWNER_ID] + ADMIN_IDS
+
 # --- Helper Functions ---
 async def send_log_message(text: str, file_path: Optional[str] = None, file_id: Optional[str] = None):
     """Sends a log message and an optional file to the database channel."""
@@ -185,7 +192,8 @@ def auto_rename_with_anitopy(file_path: str, service: str = "crunchy") -> Tuple[
         safe_title = re.sub(r'[^a-zA-Z0-9\s-]', '', shortened_title)
         safe_title = safe_title.strip().replace(' ', '_')
         safe_title = re.sub(r'_+', '_', safe_title)  # Remove multiple underscores
-        disk_name = f"CR_{safe_title}_S{season}E{episode}_{resolution}.mkv"
+        service_prefix = "HD" if service.lower() == "hidive" else "CR"
+        disk_name = f"{service_prefix}_{safe_title}_S{season}E{episode}_{resolution}.mkv"
         new_file_path = os.path.join(os.path.dirname(file_path), disk_name)
         
         # Build PRETTY display name for Telegram (with proper formatting)
@@ -338,7 +346,7 @@ def fetch_anilist_cover(anime_title: str, retries: int = 3) -> Optional[str]:
     for _ in range(retries):
         try:
             response = requests.post('https://graphql.anilist.co', 
-                                     json={'query': query, 'variables': variables})
+                                     json={'query': query, 'variables': variables}, timeout=(5, 20))
             if response.status_code == 200:
                 data = response.json()
                 cover_url = data.get('data', {}).get('Media', {}).get('coverImage', {}).get('large')
@@ -1030,14 +1038,13 @@ def upload_to_gofile_sync(file_path, message, task_id, loop):
                     loop
                 )
 
-        encoder = MultipartEncoder(
-            fields={'file': (file_name, open(file_path, 'rb'), 'application/octet-stream')}
-        )
-        monitor = MultipartEncoderMonitor(encoder, callback)
-        
-        headers['Content-Type'] = monitor.content_type
-
-        response = requests.post(upload_url, data=monitor, headers=headers)
+        with open(file_path, 'rb') as upload_file:
+            encoder = MultipartEncoder(
+                fields={'file': (file_name, upload_file, 'application/octet-stream')}
+            )
+            monitor = MultipartEncoderMonitor(encoder, callback)
+            headers['Content-Type'] = monitor.content_type
+            response = requests.post(upload_url, data=monitor, headers=headers, timeout=(15, 300))
             
         if response.status_code != 200:
              raise Exception(f"GoFile upload HTTP {response.status_code}: {response.text}")
@@ -1167,7 +1174,8 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                         resolution_match = re.search(r'\[(\d+p)\]', final_filename)
                         resolution = resolution_match.group(1) if resolution_match else "1080p"
                         
-                        disk_filename = f"CR_{safe_title}_S{season}E{episode}_{resolution}.mkv"
+                        service_prefix = "HD" if service.lower() == "hidive" else "CR"
+                        disk_filename = f"{service_prefix}_{safe_title}_S{season}E{episode}_{resolution}.mkv"
                         final_filepath = os.path.join(VIDEO_DIR, disk_filename)
 
                         # Construct PRETTY display name (Fixing the issue where display name was just cleaned filename)
@@ -1194,15 +1202,15 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                     
                     # Get cover art
                     if anime_title:
-                        cover_url = fetch_anilist_cover(anime_title)
+                        cover_url = await asyncio.to_thread(fetch_anilist_cover, anime_title)
                         thumbnail_path = f"{os.path.splitext(final_filepath)[0]}_cover.jpg" if cover_url else None
-                        if cover_url and not download_cover_image(cover_url, thumbnail_path):
+                        if cover_url and not await asyncio.to_thread(download_cover_image, cover_url, thumbnail_path):
                             thumbnail_path = None
                     else:
                         thumbnail_path = None
                         
                 else:
-                    renamed_file, thumbnail_path, _, display_name = auto_rename_with_anitopy(latest_file, service)
+                    renamed_file, thumbnail_path, _, display_name = await asyncio.to_thread(auto_rename_with_anitopy, latest_file, service)
                     # Store display name for later use
                     if not display_name:
                         display_name = os.path.basename(renamed_file)
@@ -1809,7 +1817,7 @@ async def add_to_queue(client, message):
     task_counter += 1
 
     await download_queue.put((task_id, message, anime_id, other_options))
-    active_tasks[task_id] = {'message': message, 'status': 'queued'}
+    active_tasks[task_id] = {'message': message, 'status': 'queued', 'user_id': message.from_user.id}
 
     queue_size = download_queue.qsize()
     await message.reply_text(f"✅ **Task added to queue.** Your task ID is `{task_id}`. You are at position {queue_size}.")
@@ -1897,7 +1905,8 @@ async def handle_audio_source_file(client, message):
     await safe_edit_message(status_message, f"📥 Downloading your audio file: `{file_name}`...")
     
     try:
-        audio_source_path = os.path.join(VIDEO_DIR, f"smux_audio_{matching_task_id}_{file_name}")
+        safe_file_name = re.sub(r'[^A-Za-z0-9._-]', '_', os.path.basename(file_name))
+        audio_source_path = os.path.join(VIDEO_DIR, f"smux_audio_{matching_task_id}_{safe_file_name}")
         await message.download(file_name=audio_source_path)
         
         file_future = task_info.get('file_future')
@@ -2011,8 +2020,8 @@ async def vmux_skip_callback(client, callback_query: CallbackQuery):
     if not task_info or task_info.get('status') != 'waiting_video_file':
         await callback_query.answer("❌ Task not found or not waiting for a video.")
         return
-    if not is_permitted(callback_query.from_user.id):
-        await callback_query.answer("❌ You are not authorized.")
+    if not can_manage_task(task_info, callback_query.from_user.id):
+        await callback_query.answer("❌ You can only use controls on your own tasks. Admins can manage any task.")
         return
     video_future = task_info.get('video_future')
     if video_future and not video_future.done():
@@ -2034,8 +2043,8 @@ async def smux_toggle_callback(client, callback_query: CallbackQuery):
         await callback_query.answer("❌ Task not found or not in selection mode.")
         return
 
-    if not is_permitted(callback_query.from_user.id):
-        await callback_query.answer("❌ You are not authorized.")
+    if not can_manage_task(task_info, callback_query.from_user.id):
+        await callback_query.answer("❌ You can only use controls on your own tasks. Admins can manage any task.")
         return
 
     selected = task_info.get('selected_indices', set())
@@ -2075,8 +2084,8 @@ async def smux_done_callback(client, callback_query: CallbackQuery):
         await callback_query.answer("❌ Task not found or not in selection mode.")
         return
 
-    if not is_permitted(callback_query.from_user.id):
-        await callback_query.answer("❌ You are not authorized.")
+    if not can_manage_task(task_info, callback_query.from_user.id):
+        await callback_query.answer("❌ You can only use controls on your own tasks. Admins can manage any task.")
         return
 
     selected_indices = task_info.get('selected_indices', set())
@@ -2108,8 +2117,8 @@ async def smux_lang_callback(client, callback_query: CallbackQuery):
         await callback_query.answer("❌ Task not found or not waiting for language.")
         return
 
-    if not is_permitted(callback_query.from_user.id):
-        await callback_query.answer("❌ You are not authorized.")
+    if not can_manage_task(task_info, callback_query.from_user.id):
+        await callback_query.answer("❌ You can only use controls on your own tasks. Admins can manage any task.")
         return
 
     lang_future = task_info.get('lang_future')
@@ -2130,8 +2139,8 @@ async def cancel_task_callback(client, callback_query: CallbackQuery):
         await callback_query.answer("❌ Task not found or already completed.")
         return
 
-    if not is_permitted(callback_query.from_user.id):
-        await callback_query.answer("❌ You are not authorized to perform this action.")
+    if not can_manage_task(task_info, callback_query.from_user.id):
+        await callback_query.answer("❌ You can only cancel your own tasks. Admins can cancel any task.")
         return
 
     status = task_info.get('status')
@@ -2282,9 +2291,13 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
             "**Example:**\n"
             "`/anidl GRDQNQ9VR -e 1-12`\n\n"
             "**Common Options:**\n"
-            "`-e 1-12` - Episodes 1 to 12\n"
-            "`-e 5` - Single episode\n"
-            "`-q 1080p` - Quality (720p, 1080p)\n\n"
+            "`-e 1-12` - Download episodes 1 through 12\n"
+            "`-e 5` - Download one episode\n"
+            "`-e 1,3,5` - Download selected episodes\n"
+            "`-e S1-4` - Download specials S1 through S4\n"
+            "`--all` - Download every episode\n"
+            "`--but 5-8` - Download all except episodes 5 through 8\n"
+            "`-q 0` - Best available quality\n\n"
             "**Get Series ID:**\n"
             "Copy from Crunchyroll URL after `/series/`"
         )
@@ -2298,7 +2311,11 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
             "**Example:**\n"
             "`/hidive 12345 -e 1-6`\n\n"
             "**Common Options:**\n"
-            "`-e 1-6` - Episode range\n"
+            "`-e 1-6` - Download episodes 1 through 6\n"
+            "`-e 1,3,5` - Download selected episodes\n"
+            "`-e S1-4` - Download specials S1 through S4\n"
+            "`--all` - Download every episode\n"
+            "`--but 5-8` - Download all except episodes 5 through 8\n"
             "`-s 2` - Season number\n\n"
             "**Get Series ID:**\n"
             "Copy from HIDIVE URL"
@@ -2391,6 +2408,9 @@ async def cancel_task(client, message):
 
         if not task_info:
             await message.reply_text(f"❌ Task `{task_id}` not found or already completed.")
+            return
+        if not can_manage_task(task_info, message.from_user.id):
+            await message.reply_text("❌ You can only cancel your own tasks. Admins can cancel any task.")
             return
 
         status = task_info.get('status')
@@ -2492,7 +2512,7 @@ async def stats_command(client, message):
 
         hd_count = logs_collection.count_documents({
             "status": "completed",
-            "file_name": {"$regex": "\\[HD\\]", "$options": "i"}
+            "file_name": {"$regex": "^(HD_|.*\\[HD\\])", "$options": "i"}
         })
 
         # Active users (distinct user_id)
