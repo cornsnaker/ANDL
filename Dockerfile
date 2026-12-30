@@ -6,6 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mkvtoolnix \
     curl \
     unzip \
+    7zip \
     sudo \
     gcc \
     python3-dev \
@@ -22,6 +23,23 @@ RUN curl -L -o /tmp/bento4.zip \
 # Set working directory
 WORKDIR /app
 
+# Download and install the aniDL CLI (multi-downloader-nx) into /app.
+# The bot runs ./aniDL from /app, and aniDL reads ./config and ./widevine from there.
+ARG ANIDL_URL="https://github.com/cornsnaker/multi-downloader-nx/releases/download/1.1.7/multi-downloader-nx-linux-x64-cli.7z"
+ARG ANIDL_SHA256="bc92cd96d8d5e9b149181e84bb3a7d455cd9f1bc60329563b7adcc9f829897a4"
+RUN curl -fsSL -o /tmp/anidl.7z "$ANIDL_URL" \
+    && echo "$ANIDL_SHA256  /tmp/anidl.7z" | sha256sum -c - \
+    && "$(command -v 7z || command -v 7zz)" x -y -o/tmp/anidl /tmp/anidl.7z \
+    && cp -a /tmp/anidl/multi-downloader-nx-linux-x64-cli/aniDL \
+             /tmp/anidl/multi-downloader-nx-linux-x64-cli/config \
+             /tmp/anidl/multi-downloader-nx-linux-x64-cli/widevine \
+             /tmp/anidl/multi-downloader-nx-linux-x64-cli/playready \
+             /tmp/anidl/multi-downloader-nx-linux-x64-cli/package.json \
+             /tmp/anidl/multi-downloader-nx-linux-x64-cli/NotoSans-Regular.ttf \
+             /app/ \
+    && chmod +x /app/aniDL \
+    && rm -rf /tmp/anidl /tmp/anidl.7z
+
 # Copy requirements and install Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -32,8 +50,6 @@ COPY . .
 # Create necessary directories
 RUN mkdir -p ./videos ./logs
 
-# Set up local binaries
-RUN chmod +x run.sh aniDL
+RUN chmod +x run.sh
 
 ENTRYPOINT ["./run.sh"]
-
