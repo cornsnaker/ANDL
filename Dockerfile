@@ -48,8 +48,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Create necessary directories
-RUN mkdir -p ./videos ./logs
+RUN mkdir -p ./videos ./logs \
+    && chmod +x run.sh \
+    && useradd --system --create-home --home-dir /home/andl --shell /usr/sbin/nologin andl \
+    && chown -R andl:andl /app
 
-RUN chmod +x run.sh
+# Run the bot and aniDL without root privileges.
+USER andl
 
 ENTRYPOINT ["./run.sh"]
