@@ -245,6 +245,8 @@ def add_subscription(service: str, catalogue: dict[str, Any], chat_id: int, user
         sub_id = cur.lastrowid
         for season in catalogue["seasons"]:
             for ep in season["episodes"]:
+                if not ep["dubs"]:
+                    continue
                 db.execute(
                     "INSERT OR IGNORE INTO episodes(subscription_id,season_id,season_number,episode_number,title,available_dubs,state,last_checked) "
                     "VALUES(?,?,?,?,?,?,?,?)",
@@ -279,6 +281,10 @@ def apply_catalogue(sub: dict[str, Any], catalogue: dict[str, Any]) -> list[dict
                 season_id = str(season["season_id"])
                 episode_number = str(ep["episode_number"])
                 available = sorted(set(ep["dubs"]))
+                # An episode without confirmed audio metadata is not yet ready
+                # for a download; revisit it on the next provider scan.
+                if not available:
+                    continue
                 row = db.execute(
                     "SELECT * FROM episodes WHERE subscription_id=? AND season_id=? AND episode_number=?",
                     (sub["id"], season_id, episode_number),
