@@ -12,7 +12,9 @@ from pyrogram.errors import FloodWait, MessageNotModified, PeerIdInvalid
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from dotenv import load_dotenv
 from typing import Optional, Tuple, Dict, Any
+from types import SimpleNamespace
 from pymongo import MongoClient
+import auto_download
 from requests_toolbelt import MultipartEncoder, MultipartEncoderMonitor
 import progress_utils
 
@@ -56,6 +58,8 @@ download_queue = asyncio.Queue()
 active_tasks: Dict[int, Dict[str, Any]] = {}
 task_counter = 0
 worker_running = False
+auto_monitor_task = None
+auto_download.init_db()
 
 # Simple cache for AniList cover images
 anilist_cover_cache = {}
@@ -1097,8 +1101,18 @@ async def process_download_task(client, message, anime_id: str, other_options: s
     
     full_args_str = f"{anime_id} {other_options}".strip()
     
+    auto_job = active_tasks.get(task_id, {}).get('auto_job')
+
+    # Automatic jobs already carry provider series, season and episode IDs.
+    if auto_job:
+        service = auto_job["service"]
+        command = [
+            "./aniDL", "--service", service, "--srz", anime_id,
+            "-s", auto_job["season_id"], "-e", auto_job["episode_number"],
+        ]
+        command.extend(other_options.split())
     # Check if the user is providing CLI-style arguments (starts with -)
-    if anime_id.startswith("-"):
+    elif anime_id.startswith("-"):
         # Raw arguments mode: Trust the user's command construction
         service = "hidive" if "hidive" in full_args_str.lower() else "crunchy"
         command = ["./aniDL"] + full_args_str.split()
@@ -1682,6 +1696,12 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                     f"Keeping task {task_id} output because delivery was not confirmed. "
                     "Files are left in place for recovery."
                 )
+            auto_job = task_info.get('auto_job')
+            if auto_job:
+                try:
+                    auto_download.mark_job_result(auto_job, bool(task_info.get('upload_success')))
+                except Exception as e:
+                    logging.error(f"Failed to update automatic episode state: {e}")
             del active_tasks[task_id]
 
 async def download_worker():
@@ -1828,16 +1848,174 @@ async def help_command(client, message):
     await message.reply_text(help_text, reply_markup=keyboard)
 
 
+class AutoQueueMessage:
+    """Minimal message-compatible context for routing automatic jobs through the normal worker."""
+    def __init__(self, chat_id: int, user_id: int, service: str):
+        self.chat = SimpleNamespace(id=chat_id)
+        self.from_user = SimpleNamespace(
+            id=user_id, first_name="ANILA Auto", last_name=None, username=None
+        )
+        self.command = ["hidive" if service == "hidive" else "anidl"]
+
+    async def reply_text(self, text, **kwargs):
+        return await app.send_message(self.chat.id, text, **kwargs)
+
+
+def enqueue_auto_job(job: Dict[str, Any]) -> bool:
+    global task_counter
+    if len(active_tasks) >= MAX_QUEUE_SIZE:
+        auto_download.mark_job_result(job, False)
+        logging.warning("Automatic queue full; episode will be retried on the next catalogue scan.")
+        return False
+
+    task_id = task_counter
+    task_counter += 1
+    service = job["service"]
+    message = AutoQueueMessage(job["chat_id"], job["user_id"], service)
+    dub_args = ["jpn", "eng"] if service == "hidive" else ["jpn", "eng", "hin"]
+    options = "--dubLang " + " ".join(dub_args) + " --dlsubs all"
+    active_tasks[task_id] = {
+        "message": message, "status": "queued", "user_id": job["user_id"],
+        "auto_job": job, "upload_success": False,
+    }
+    download_queue.put_nowait((task_id, message, job["series_id"], options))
+    if not worker_running:
+        asyncio.create_task(download_worker())
+    logging.info(
+        "Queued automatic %s episode %s S%sE%s (%s).",
+        service, job["series_title"], job["season_number"], job["episode_number"], job["kind"]
+    )
+    return True
+
+
+async def scan_auto_subscriptions(chat_id: Optional[int] = None) -> Tuple[int, int]:
+    """Refresh provider catalogues and enqueue new episodes or newly published dubs."""
+    subscriptions = await asyncio.to_thread(auto_download.list_subscriptions, chat_id)
+    queued = 0
+    checked = 0
+    for sub in subscriptions:
+        try:
+            catalogue = await asyncio.to_thread(
+                auto_download.fetch_catalogue, sub["service"], sub["series_id"]
+            )
+            jobs = await asyncio.to_thread(auto_download.apply_catalogue, sub, catalogue)
+            checked += 1
+            for job in jobs:
+                if enqueue_auto_job(job):
+                    queued += 1
+        except Exception as e:
+            logging.warning(
+                "Automatic catalogue check failed for subscription %s (%s): %s",
+                sub["id"], sub["series_id"], e
+            )
+    return checked, queued
+
+
+async def auto_monitor_loop():
+    """Persistent polling loop; the SQLite subscription list survives bot restarts."""
+    while True:
+        try:
+            checked, queued = await scan_auto_subscriptions()
+            if checked:
+                logging.info("Automatic monitor checked %s subscriptions; queued %s jobs.", checked, queued)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.exception("Automatic monitor iteration failed.")
+        await asyncio.sleep(auto_download.CHECK_INTERVAL)
+
+
+def ensure_auto_monitor():
+    global auto_monitor_task
+    if auto_monitor_task is None or auto_monitor_task.done():
+        auto_monitor_task = asyncio.create_task(auto_monitor_loop())
+
+
 @app.on_message(filters.command("auto"))
 async def auto_command(client, message):
-    """Explain the current availability of automatic downloads."""
-    await message.reply_text(
-        "🤖 **Automatic Downloads**\n\n"
-        "The /auto feature is not implemented in this version yet.\n"
-        "No automatic subscriptions or scheduled downloads are active.\n\n"
-        "For now, use /anidl or /hidive to start a download manually. "
-        "Use /help to see the available options."
-    )
+    """Manage persistent automatic episode subscriptions."""
+    if not is_permitted(message.from_user.id):
+        await message.reply_text("❌ You are not authorized to use this bot.")
+        return
+
+    ensure_auto_monitor()
+    args = message.command[1:]
+    if not args:
+        subs = await asyncio.to_thread(auto_download.list_subscriptions, message.chat.id)
+        lines = [
+            "🤖 **Automatic episode monitor**",
+            "",
+            "Add a show: `/auto add cr SERIES_ID`",
+            "Add HIDIVE: `/auto add hd SERIES_ID`",
+            "List: `/auto list`",
+            "Remove: `/auto remove ID`",
+            "Check now: `/auto check`",
+            "",
+            "New subscriptions use the current catalogue as a baseline; only future episodes are downloaded.",
+            "English/Hindi dub updates are checked later (HIDIVE checks English only).",
+            f"Polling interval: {auto_download.CHECK_INTERVAL // 60} minutes.",
+        ]
+        if subs:
+            lines += ["", "**Monitoring:**"]
+            lines += [f"#{x['id']} · {x['title']} ({x['service']})" for x in subs]
+        await message.reply_text("\n".join(lines))
+        return
+
+    action = args[0].lower()
+    if action == "add":
+        if len(args) != 3 or args[1].lower() not in ("cr", "crunchy", "crunchyroll", "hd", "hidive"):
+            await message.reply_text("Usage: `/auto add cr SERIES_ID` or `/auto add hd SERIES_ID`")
+            return
+        service = "hidive" if args[1].lower() in ("hd", "hidive") else "crunchy"
+        series_id = args[2].strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{3,64}", series_id):
+            await message.reply_text("❌ That series ID format doesn't look valid.")
+            return
+        status = await message.reply_text("🔎 Checking the authenticated provider catalogue…")
+        try:
+            catalogue = await asyncio.to_thread(auto_download.fetch_catalogue, service, series_id)
+            sub_id = await asyncio.to_thread(
+                auto_download.add_subscription, service, catalogue, message.chat.id, message.from_user.id
+            )
+            episode_count = sum(len(x["episodes"]) for x in catalogue["seasons"])
+            await safe_edit_message(
+                status,
+                f"✅ **Monitoring added**\n\n{catalogue['title']} · {service}\n"
+                f"Existing episodes recorded as baseline: {episode_count}\n"
+                "Only newly released episodes will be downloaded. Later English/Hindi dub updates will be checked automatically."
+            )
+        except Exception as e:
+            logging.exception("Could not add automatic subscription.")
+            await safe_edit_message(status, f"❌ Could not add this show: {str(e)[:900]}")
+        return
+
+    if action == "list":
+        subs = await asyncio.to_thread(auto_download.list_subscriptions, message.chat.id)
+        if not subs:
+            await message.reply_text("There are no automatic subscriptions in this chat.")
+        else:
+            lines = ["📚 **Automatic subscriptions**"]
+            lines += [f"#{x['id']} · **{x['title']}** ({x['service']}) · `{x['series_id']}`" for x in subs]
+            await message.reply_text("\n".join(lines))
+        return
+
+    if action == "remove":
+        if len(args) != 2 or not args[1].isdigit():
+            await message.reply_text("Usage: `/auto remove ID`")
+            return
+        removed = await asyncio.to_thread(
+            auto_download.remove_subscription, int(args[1]), message.chat.id
+        )
+        await message.reply_text("✅ Subscription removed." if removed else "❌ Subscription not found in this chat.")
+        return
+
+    if action == "check":
+        status = await message.reply_text("🔄 Checking subscribed provider catalogues…")
+        checked, queued = await scan_auto_subscriptions(message.chat.id)
+        await safe_edit_message(status, f"✅ Checked {checked} subscription(s); queued {queued} new episode/dub job(s).")
+        return
+
+    await message.reply_text("Unknown /auto action. Send /auto to see the commands.")
 
 
 @app.on_message(filters.command(["anidl", "sign", "hidive", "smux", "animux"]))
