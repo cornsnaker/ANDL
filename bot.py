@@ -2161,6 +2161,7 @@ async def auto_command(client, message):
             "Add a show: `/auto add cr SERIES_ID`",
             "Add HIDIVE: `/auto add hd SERIES_ID`",
             "List: `/auto list`",
+            "Repair existing catalogue baseline: `/auto baseline ID`",
             "Remove: `/auto remove ID`",
             "Check now: `/auto check`",
             "",
@@ -2202,6 +2203,44 @@ async def auto_command(client, message):
         except Exception as e:
             logging.exception("Could not add automatic subscription.")
             await safe_edit_message(status, f"❌ Could not add this show: {str(e)[:900]}")
+        return
+
+    if action == "baseline":
+        if len(args) != 2 or not args[1].isdigit():
+            await message.reply_text("Usage: `/auto baseline ID`")
+            return
+        subscription_id = int(args[1])
+        subs = await asyncio.to_thread(auto_download.list_subscriptions, message.chat.id)
+        sub = next((item for item in subs if item["id"] == subscription_id), None)
+        if not sub:
+            await message.reply_text("❌ Subscription not found in this chat.")
+            return
+        busy = [
+            task_info for task_info in active_tasks.values()
+            if (task_info.get("auto_job") or {}).get("subscription_id") == subscription_id
+            and task_info.get("status") not in ("cancelled", "completed", "failed")
+        ]
+        if busy:
+            await message.reply_text(
+                f"⚠️ This subscription has {len(busy)} active/queued job(s). "
+                "Cancel or let them finish, then run the baseline command again."
+            )
+            return
+        status = await message.reply_text("🔎 Refreshing the current catalogue and repairing its baseline…")
+        try:
+            catalogue = await asyncio.to_thread(
+                auto_download.fetch_catalogue, sub["service"], sub["series_id"]
+            )
+            added = await asyncio.to_thread(auto_download.backfill_baseline, sub, catalogue)
+            await safe_edit_message(
+                status,
+                f"✅ **Baseline repaired** for {catalogue['title']}\n"
+                f"New episode records added: {added}\n"
+                "Current catalogue episodes are now treated as existing; downloaded records were preserved."
+            )
+        except Exception as e:
+            logging.exception("Could not repair automatic subscription baseline.")
+            await safe_edit_message(status, f"❌ Baseline repair failed: {str(e)[:700]}")
         return
 
     if action == "list":
