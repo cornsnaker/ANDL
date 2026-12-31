@@ -42,7 +42,7 @@ The following are the requested ANDL automation profiles, not a guarantee that a
 | Crunchyroll | `--dubLang jpn eng hin` | `--dlsubs all` |
 | HIDIVE | `--dubLang jpn eng` | `--dlsubs all` |
 
-HIDIVE Hindi is intentionally excluded. For Crunchyroll, Hindi and English dubs may arrive later than Japanese; the automatic-release design calls for per-language availability checks and retries. The automatic monitor itself is not implemented yet.
+HIDIVE Hindi is intentionally excluded. For Crunchyroll, Hindi and English dubs may arrive later than Japanese; the automatic-release design calls for per-language availability checks and retries. The automatic monitor checks provider catalogue output and queues new episodes or later English/Hindi dub updates.
 
 aniDL's documented language identifiers include `jpn`, `eng` and `hin`; subtitle language identifiers include `all`, `en`, `hi`, `ja` and other provider-supported values. The actual available tracks are determined by the provider and episode.
 
