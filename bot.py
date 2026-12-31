@@ -2744,6 +2744,7 @@ async def menu_callback_handler(client, callback_query: CallbackQuery):
             "📋 **Queue Management**\n"
             "`/queue` - View download queue\n"
             "`/cancel [task_id]` - Cancel a task by ID\n"
+            "`/cancelall` - Cancel all your queued and active tasks\n"
             "`/auto` - Manage automatic episode and dub monitoring\n"
             "`/auto add cr SERIES_ID` - Monitor a Crunchyroll show\n"
             "`/auto add hd SERIES_ID` - Monitor a HIDIVE show\n"
@@ -2935,6 +2936,55 @@ async def cancel_task(client, message):
     except Exception as e:
         logging.error(f"Error canceling task: {e}")
         await message.reply_text(f"❌ An unexpected error occurred while trying to cancel the task: {e}")
+
+@app.on_message(filters.command("cancelall"))
+async def cancel_all_tasks(client, message):
+    """Cancel every queued or active task the caller is allowed to manage."""
+    if not is_permitted(message.from_user.id):
+        await message.reply_text("❌ You are not authorized to use this bot.")
+        return
+
+    cancelled_queued = 0
+    cancelled_active = 0
+
+    for task_id, task_info in list(active_tasks.items()):
+        if not can_manage_task(task_info, message.from_user.id):
+            continue
+        status = task_info.get("status", "Unknown")
+        if status in ("cancelled", "completed", "failed"):
+            continue
+        if status == "queued":
+            task_info["status"] = "cancelled"
+            cancelled_queued += 1
+            continue
+
+        # Mark first so upload callbacks and other task stages can observe cancellation.
+        task_info["status"] = "cancelled"
+        process = task_info.get("process")
+        if process and process.returncode is None:
+            try:
+                process.terminate()
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    process.kill()
+                    await process.wait()
+            except ProcessLookupError:
+                pass
+            except Exception as e:
+                logging.warning("Could not stop process for task %s: %s", task_id, e)
+        cancelled_active += 1
+
+    total = cancelled_queued + cancelled_active
+    if total:
+        await message.reply_text(
+            "🛑 **Cancel All**\\n\\n"
+            f"✅ Queued tasks cancelled: {cancelled_queued}\\n"
+            f"⚠️ Active tasks marked/stopped: {cancelled_active}\\n\\n"
+            "Active uploads may take a moment to stop."
+        )
+    else:
+        await message.reply_text("✅ No cancellable tasks found for your account.")
 
 @app.on_message(filters.command("queue"))
 async def list_queue(client, message):
