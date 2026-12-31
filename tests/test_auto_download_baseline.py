@@ -73,6 +73,24 @@ class AutoDownloadBaselineTests(unittest.TestCase):
         self.assertEqual(jobs[0]["episode_number"], "2")
         self.assertEqual(jobs[0]["kind"], "new")
 
+    def test_backfill_resets_misclassified_pending_episode(self):
+        initial = self.catalogue([])
+        auto_download.add_subscription("crunchy", initial, -1001, 1001)
+        sub = auto_download.list_subscriptions(-1001)[0]
+
+        current = self.catalogue([{
+            "episode_number": "1",
+            "title": "Existing episode",
+            "dubs": ["jpn", "eng"],
+        }])
+        jobs = auto_download.apply_catalogue(sub, current)
+        self.assertEqual(len(jobs), 1)
+        auto_download.mark_job_result(jobs[0], False)
+
+        added = auto_download.backfill_baseline(sub, current)
+        self.assertEqual(added, 0)
+        self.assertEqual(auto_download.apply_catalogue(sub, current), [])
+
     def test_existing_episode_with_audio_is_baselined(self):
         initial = self.catalogue([{
             "episode_number": "1",
