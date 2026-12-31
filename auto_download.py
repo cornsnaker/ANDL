@@ -264,6 +264,43 @@ def list_subscriptions(chat_id: int | None = None) -> list[dict[str, Any]]:
             rows = db.execute("SELECT * FROM subscriptions WHERE chat_id=? ORDER BY id", (chat_id,)).fetchall()
         return [dict(row) for row in rows]
 
+def backfill_baseline(sub: dict[str, Any], catalogue: dict[str, Any]) -> int:
+    """Baseline the current catalogue for an existing subscription without queuing it.
+
+    Existing downloaded records are preserved. Existing queued/pending records
+    represented by the current catalogue are reset to baseline so a parser
+    recovery does not trigger a catch-up download of the whole back catalogue.
+    """
+    if sub["service"] != ("hidive" if sub["service"] == "hidive" else "crunchy"):
+        raise ValueError("subscription service is invalid")
+    if str(sub["series_id"]).lower() != str(catalogue["series_id"]).lower():
+        raise ValueError("catalogue series ID does not match the subscription")
+
+    now = time.time()
+    changed = 0
+    with _connect() as db:
+        for season in catalogue["seasons"]:
+            for ep in season["episodes"]:
+                values = (
+                    sub["id"], str(season["season_id"]), str(season["season_number"]),
+                    str(ep["episode_number"]), ep["title"],
+                    json.dumps(sorted(set(ep["dubs"]))), now,
+                )
+                cur = db.execute(
+                    "INSERT OR IGNORE INTO episodes(subscription_id,season_id,season_number,episode_number,title,available_dubs,state,last_checked) "
+                    "VALUES(?,?,?,?,?,?,'baseline',?)",
+                    values,
+                )
+                changed += cur.rowcount
+                db.execute(
+                    "UPDATE episodes SET title=?,available_dubs=?,state='baseline',last_checked=? "
+                    "WHERE subscription_id=? AND season_id=? AND episode_number=? "
+                    "AND state IN ('queued','pending','queued_update','pending_update','baseline')",
+                    (ep["title"], json.dumps(sorted(set(ep["dubs"]))), now,
+                     sub["id"], str(season["season_id"]), str(ep["episode_number"])),
+                )
+    return changed
+
 def remove_subscription(sub_id: int, chat_id: int) -> bool:
     with _connect() as db:
         cur = db.execute("DELETE FROM subscriptions WHERE id=? AND chat_id=?", (sub_id, chat_id))
