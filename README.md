@@ -121,8 +121,13 @@ pip install -r requirements.txt
 | `/auto list` | List subscriptions in this chat |
 | `/auto remove <id>` | Remove a subscription |
 | `/auto check` | Check provider catalogues immediately |
+| `/gitpull` | Admin-only fast-forward update of the configured Git checkout (clean tree required) |
+| `/bash env list` / `get` / `set` | Admin-only restricted `.env` editor; secrets are redacted and changes require restart |
+| `/upload widevine` / `/upload playready` | Admin-only private-chat upload into the matching asset folder; existing files are never overwritten |
 
-Owner/admin commands: `/permit`, `/unpermit` and `/broadcast`.
+Owner/admin commands: `/permit`, `/unpermit`, `/broadcast`, `/gitpull`, `/bash` and `/upload`.
+
+`/bash` is intentionally restricted to approved `.env` settings; it does not execute arbitrary shell commands. `/gitpull` only fast-forwards a clean checkout on `feature/range-support-stability` and does not restart the running bot. Set `GIT_UPDATE_DIR` to the actual Git checkout path if it differs from the bot's directory. Uploaded Widevine/PlayReady assets are saved only to their respective folders in the bot project directory.
 
 ### Episode selection
 
