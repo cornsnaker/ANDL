@@ -1744,6 +1744,7 @@ async def download_worker():
             logging.error(f"Error in download worker: {e}")
             download_queue.task_done()
             
+    worker_running = False
     logging.info("Download worker stopped.")
 
 @app.on_message(filters.command("permit"))
