@@ -1,101 +1,73 @@
-# Automatic release monitoring — design and provider policy
+# Automatic episode and dub monitoring
 
-> **Implementation status:** design/documentation only in this branch. The Telegram bot does not yet run a scheduled monitor or automatically download releases. This document defines the behavior for the next implementation so the release calendar is not confused with verified provider availability.
+> **Implementation status:** implemented in `bot.py` and `auto_download.py`. It uses the installed aniDL CLI for authenticated provider-catalogue checks and SQLite for persistent subscription and episode state.
+
+## Telegram commands
+
+| Command | Action |
+|---|---|
+| `/auto` | Show usage and subscriptions in this chat |
+| `/auto add cr SERIES_ID` | Add a Crunchyroll series |
+| `/auto add hd SERIES_ID` | Add a HIDIVE series |
+| `/auto list` | List subscriptions in this chat |
+| `/auto remove ID` | Remove a subscription created in this chat |
+| `/auto check` | Run a provider-catalogue check immediately |
+
+Only permitted bot users can manage automatic subscriptions. A subscription belongs to the Telegram chat where it was created and sends its automatic downloads to that chat.
+
+## First-scan and release behavior
+
+1. Adding a show queries the authenticated aniDL catalogue.
+2. Every episode already visible in that catalogue is recorded as the baseline. **The bot does not bulk-download the back catalogue.**
+3. Later scans compare the catalogue with the persistent episode manifest.
+4. Newly listed episodes are queued individually through the existing serial download worker.
+5. The monitor compares available audio tracks for episodes it previously delivered. A newly available requested dub triggers a new complete episode download and delivery.
+6. Failed or queue-full jobs return to a pending state and can be retried on a later scan.
+
+A dub update is currently delivered as a new complete file. It does not modify a previously delivered Telegram document or attempt a risky in-place MKV rewrite. The earlier Telegram/GoFile delivery remains intact.
 
 ## Provider language policy
 
-| Provider | Audio languages to monitor | Subtitles |
+| Provider | Requested audio | Later-dub checks | Subtitles |
+|---|---|---|---|
+| Crunchyroll | Japanese, English, Hindi | English and Hindi | All available |
+| HIDIVE | Japanese, English | English only | All available |
+
+The bot requests the configured languages, but aniDL can only download tracks the authenticated account and region can access. HIDIVE Hindi is deliberately excluded.
+
+## Persistence and configuration
+
+SQLite is built into Python; no extra database package is required.
+
+| Variable | Default | Purpose |
 |---|---|---|
-| Crunchyroll | Japanese, English and Hindi | Every subtitle language exposed for the episode |
-| HIDIVE | Japanese and English only | Every subtitle language exposed for the episode |
+| `AUTO_DB_PATH` | `./auto_downloads.sqlite3` | Subscription and episode-state database |
+| `AUTO_CHECK_INTERVAL` | `900` | Poll interval in seconds; values below 300 are raised to 300 |
+| `AUTO_CATALOGUE_TIMEOUT` | `180` | Per-series catalogue query timeout in seconds |
+| `MAX_QUEUE_SIZE` | `20` | Shared manual/automatic queue limit |
 
-HIDIVE Hindi is deliberately excluded from the policy. The monitor must not query, request or retry Hindi audio for HIDIVE.
+Keep the SQLite database on persistent storage and back it up with the bot's configuration. Do not delete it when updating the bot if subscriptions should survive.
 
-### Expected audio outcomes
+The monitor starts when the bot receives `/start` or `/auto`, and then checks subscriptions in the background. The subscription database persists across restarts.
 
-- Crunchyroll: Japanese only, Japanese + English, Japanese + Hindi, English + Hindi, or Japanese + English + Hindi, depending on the tracks actually offered for that episode.
-- HIDIVE: Japanese only, English only, or Japanese + English, depending on availability.
-- Missing tracks are not errors to report as permanent failures. They remain pending and are checked again.
-- All available subtitle languages are requested independently of the audio selection. The provider may not offer every subtitle language on every episode.
+## Safe file cleanup
 
-## Recommended release-calendar source
+The manual and automatic download paths share the same serial worker. Each task snapshots the files present before its download and tracks only its own generated outputs. It deletes those outputs only after Telegram delivery or a successful GoFile upload is confirmed.
 
-Use [Tsuzuki's release-calendar API](https://tsuzuki.top/api/) as the primary schedule hint. Its documentation describes Japanese broadcast, subtitled simulcast and English-dub release variants, with corrections for delays and broadcast breaks. It is based on AniList data and requires visible attribution to both AniList and Tsuzuki when used in a public project.
+- Files that existed before the task are never swept up.
+- Failed or interrupted deliveries leave their output files in `VIDEO_DIR` for recovery.
+- The task removes only its own `latest.log`; it does not wipe the entire logs directory.
+- A generated filename collision is avoided rather than overwriting an older download.
 
-Use the [AniList AiringSchedule API](https://docs.anilist.co/reference/object/airingschedule) as a fallback for Japanese broadcast dates and episode numbering. AniList explicitly guarantees only that future airing data is aimed to be present and accurate; it is not a provider upload calendar.
+## Operational notes and limitations
 
-**Neither calendar proves that a particular Crunchyroll/HIDIVE episode or language track is available to the authenticated account or region.** The final availability check must use the provider catalogue through the installed aniDL integration. Calendar data must never directly trigger an unverified download.
+- The provider catalogue is the authority for whether an episode or dub is available. AniList or release-calendar data is not used as proof of provider availability.
+- aniDL's human-readable catalogue output is parsed by `auto_download.py`. If upstream changes its output format, checks may fail safely and be visible in the bot log; no episode should be considered downloaded unless its delivery succeeds.
+- A catalogue query is run once per subscription per polling interval. Keep the interval at a provider-friendly value; the default is 15 minutes.
+- The monitor is designed for one running bot instance using a given SQLite database. Do not run multiple bot replicas against the same subscription database.
+- The first subscription scan is baseline-only by design. If a title already has episodes you want, use the manual `/anidl` or `/hidive` command for those episodes.
+- The bot does not store provider passwords in the monitor database. Authentication remains managed by aniDL's own config/session.
 
-## Monitoring workflow
+## Reference architecture
 
-1. **Series registration:** store provider, provider series/season ID, AniList media ID, title, enabled flag and the requested language policy.
-2. **Calendar discovery:** ingest upcoming episode schedule entries and map them to the registered series.
-3. **Provider verification:** query the authenticated provider catalogue for the exact episode and available audio/subtitle locales.
-4. **Language diff:** compare the provider's available tracks with the local episode manifest. Only missing audio/subtitle tracks should be scheduled.
-5. **Download:** invoke aniDL for the exact provider episode and the confirmed track set. Do not pass Hindi to HIDIVE.
-6. **Mux/update:** preserve the existing good file until the new output has been validated; then replace/update atomically.
-7. **Retry:** keep missing language tracks pending and retry after provider delays, transient errors or rate limits.
-8. **Notify:** send a Telegram event when a new episode is detected, a dub becomes available, a download completes or repeated failures need attention.
-
-## Delay handling and India time
-
-All schedule timestamps should be stored in UTC and displayed using the configured timezone `Asia/Kolkata`.
-
-For HIDIVE, use **10:00 PM IST** as the user's expected dub-release window, not as a guarantee or a release timestamp supplied by HIDIVE. A proposed check policy is:
-
-- Start the expected-window check shortly before 10:00 PM IST.
-- Poll at a modest interval during the first window.
-- Back off after the initial window and continue retrying later that night and on subsequent days.
-- Treat HTTP errors, authentication failures, rate limits and missing tracks as different states.
-
-The schedule should be configurable; do not hard-code a permanent assumption that every HIDIVE title releases its dub at exactly 10:00 PM.
-
-## State and duplicate prevention
-
-The monitor needs persistent state (SQLite is sufficient for a single bot instance) keyed by provider + provider episode ID. Track each language independently:
-
-| Field | Purpose |
-|---|---|
-| `provider` | `crunchy` or `hidive` |
-| `series_id` / `season_id` | Provider catalogue identifiers |
-| `episode_id` / `episode_number` | Exact provider episode |
-| `available_audio` | Latest confirmed audio locales |
-| `available_subtitles` | Latest confirmed subtitle locales |
-| `downloaded_audio` | Successfully muxed audio locales |
-| `downloaded_subtitles` | Successfully stored subtitle locales |
-| `status` | pending, downloading, complete, retry or failed |
-| `last_checked_at` | Last provider check timestamp |
-| `last_error` | Sanitized diagnostic, without credentials |
-
-A later English or Hindi dub should enqueue only the missing language update. Do not redownload the entire season. Do not delete or replace a valid existing MKV until the replacement has passed validation.
-
-## Planned Telegram controls
-
-The intended controls are:
-
-- `/auto` — show automatic-monitor status
-- `/auto_add` — register a provider series and its AniList mapping
-- `/auto_remove` — stop monitoring a series
-- `/auto_list` — list monitored shows
-- `/auto_status` — show pending episodes and missing dubs/subtitles
-- `/auto_check` — request a manual availability check
-- `/auto_settings` — show monitoring intervals and language policy
-
-These commands are design targets and are not registered in the current bot.
-
-## Implementation notes
-
-- Keep the calendar adapter separate from provider adapters.
-- Treat provider catalogue results as authoritative for actual availability.
-- Reuse aniDL for provider authentication and downloads; do not embed provider credentials in source code.
-- Use bounded polling, exponential backoff and provider-friendly request intervals.
-- Store only IDs, language states and file paths; never store raw account passwords or tokens in the monitor database.
-- Make monitor startup optional and safe for multiple bot instances (single-worker lock or database lease).
-- Keep logs useful but redact authorization headers, cookies and signed media URLs.
-
-## References
-
-- [Tsuzuki API documentation](https://tsuzuki.top/api/)
-- [AniList AiringSchedule object](https://docs.anilist.co/reference/object/airingschedule)
-- [aniDL CLI documentation](https://github.com/anidl/multi-downloader-nx/blob/master/docs/DOCUMENTATION.md)
-- [mdnx-auto-dl](https://github.com/HyperNylium/mdnx-auto-dl) — a separate orchestrator that demonstrates persistent per-episode state, delayed dub/sub monitoring and retry behavior. It is a reference project, not a runtime dependency of ANDL.
+The persistent episode queue, provider-catalogue track comparison and retry approach are informed by [HyperNylium/mdnx-auto-dl](https://github.com/HyperNylium/mdnx-auto-dl). ANDL uses its own Pyrogram queue, SQLite state and aniDL integration; it does not import or run that project.
