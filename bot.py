@@ -1831,7 +1831,8 @@ async def help_command(client, message):
         "`--vmux` - Add to any command to mux in your own video file after download\n\n"
         "📋 **Queue Management**\n"
         "`/queue` - View download queue\n"
-        "`/cancel [task_id]` - Cancel a task by ID\n\n"
+        "`/cancel [task_id]` - Cancel a task by ID\n"
+        "`/auto` - Manage automatic episode and dub monitoring\n\n"
         "📊 **Information**\n"
         "`/stats` - View download statistics\n\n"
         "👤 **Admin Only**\n"
@@ -2078,8 +2079,7 @@ async def add_to_queue(client, message):
     )
     await send_log_message(log_text)
 
-    if not worker_running:
-        asyncio.create_task(download_worker())
+    ensure_download_worker()
 
 @app.on_message((filters.document | filters.video | filters.audio) & filters.create(
     lambda _, __, msg: any(
