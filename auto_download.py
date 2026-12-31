@@ -271,7 +271,7 @@ def backfill_baseline(sub: dict[str, Any], catalogue: dict[str, Any]) -> int:
     represented by the current catalogue are reset to baseline so a parser
     recovery does not trigger a catch-up download of the whole back catalogue.
     """
-    if sub["service"] != ("hidive" if sub["service"] == "hidive" else "crunchy"):
+    if sub["service"] not in ("crunchy", "hidive"):
         raise ValueError("subscription service is invalid")
     if str(sub["series_id"]).lower() != str(catalogue["series_id"]).lower():
         raise ValueError("catalogue series ID does not match the subscription")
