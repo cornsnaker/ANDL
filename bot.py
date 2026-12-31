@@ -2191,8 +2191,7 @@ async def auto_command(client, message):
                 auto_download.add_subscription, service, catalogue, message.chat.id, message.from_user.id
             )
             episode_count = sum(
-                1 for season in catalogue["seasons"]
-                for episode in season["episodes"] if episode["dubs"]
+                len(season["episodes"]) for season in catalogue["seasons"]
             )
             await safe_edit_message(
                 status,
