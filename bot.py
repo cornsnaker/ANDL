@@ -1831,9 +1831,14 @@ async def gitpull_command(client, message):
         branch = run_git(["branch", "--show-current"])
         if branch.returncode or branch.stdout.strip() != "feature/range-support-stability":
             raise RuntimeError("Checkout must be on feature/range-support-stability. Current: " + branch.stdout.strip())
-        dirty = run_git(["status", "--porcelain"])
-        if dirty.returncode or dirty.stdout.strip():
-            raise RuntimeError("Working tree is dirty or Git status failed. No files were changed.")
+        # Protect tracked local edits, but allow unrelated untracked runtime/assets files.
+        # Git itself will refuse a pull if an incoming tracked file would overwrite an untracked path.
+        unstaged = run_git(["diff", "--quiet"])
+        staged = run_git(["diff", "--cached", "--quiet"])
+        if unstaged.returncode not in (0, 1) or staged.returncode not in (0, 1):
+            raise RuntimeError("Could not verify tracked Git changes. No files were changed.")
+        if unstaged.returncode == 1 or staged.returncode == 1:
+            raise RuntimeError("Tracked files have local modifications. Commit or safely back them up before updating.")
         fetched = run_git(["fetch", "origin", "feature/range-support-stability"])
         if fetched.returncode:
             raise RuntimeError(fetched.stderr.strip() or "Git fetch failed.")
