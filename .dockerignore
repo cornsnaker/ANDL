@@ -25,3 +25,8 @@ __pycache__/
 .git/
 .gitignore
 .DS_Store
+
+# Automatic-monitor runtime database
+*.sqlite3
+*.sqlite3-*
+auto-data/
