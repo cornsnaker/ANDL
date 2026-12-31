@@ -1123,7 +1123,14 @@ async def process_download_task(client, message, anime_id: str, other_options: s
             await message.reply_text(f"❌ Error parsing options. Please check your command format.")
             return
 
-    # Use latest.log for all tasks to ensure the monitor sees the correct data
+    # Each queue item owns only files created during its own download.
+    os.makedirs(VIDEO_DIR, exist_ok=True)
+    os.makedirs(LOGS_DIR, exist_ok=True)
+    preexisting_video_files = set(os.listdir(VIDEO_DIR))
+    active_tasks[task_id]['owned_files'] = []
+    active_tasks[task_id]['upload_success'] = False
+
+    # The worker is serial, so this task exclusively owns latest.log.
     log_file_path = os.path.join(LOGS_DIR, "latest.log")
     
     status_message = await message.reply_text(f"⚙️ Starting download for task `{task_id}`...")
@@ -1152,7 +1159,15 @@ async def process_download_task(client, message, anime_id: str, other_options: s
             
         if process.returncode == 0:
             active_tasks[task_id]['status'] = 'renaming'
-            latest_file = get_latest_file(VIDEO_DIR)
+            created_video_files = [
+                os.path.join(VIDEO_DIR, name)
+                for name in os.listdir(VIDEO_DIR)
+                if name not in preexisting_video_files
+                and os.path.isfile(os.path.join(VIDEO_DIR, name))
+            ]
+            active_tasks[task_id]['owned_files'].extend(created_video_files)
+            new_mkv_files = [p for p in created_video_files if p.lower().endswith(".mkv")]
+            latest_file = max(new_mkv_files, key=os.path.getmtime) if new_mkv_files else None
             
             if latest_file:
                 # Use filename from log if available, otherwise fallback to anitopy
@@ -1195,8 +1210,13 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                         # Fallback to original filename
                         final_filepath = os.path.join(VIDEO_DIR, final_filename)
                     
+                    # Never overwrite an older download with the same generated name.
+                    if os.path.exists(final_filepath) and os.path.abspath(final_filepath) != os.path.abspath(latest_file):
+                        stem, ext = os.path.splitext(final_filepath)
+                        final_filepath = f"{stem}_task{task_id}{ext}"
                     if os.path.exists(latest_file):
                         os.rename(latest_file, final_filepath)
+                    active_tasks[task_id]['owned_files'].append(final_filepath)
                     renamed_file = final_filepath
                     
                     # Store display name
@@ -1559,6 +1579,10 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                         )
                         await safe_edit_message(status_message, f"✅ **Upload complete for task `{task_id}`!**", reply_markup=None)
 
+                    # The payload is safely delivered (Telegram or GoFile). Only now
+                    # may this task's own generated files be deleted.
+                    active_tasks[task_id]['upload_success'] = True
+
                     # --- Database Logging ---
                     user = message.from_user
                     user_info_string = f"{user.first_name}"
@@ -1628,25 +1652,29 @@ async def process_download_task(client, message, anime_id: str, other_options: s
         logging.error(f"Unexpected error for task `{task_id}`: {e}")
         await safe_edit_message(status_message, f"❌ An unexpected error occurred for task `{task_id}`: {e}", reply_markup=None)
     finally:
-        # Delete all files in the LOGS_DIR after the task is complete
-        logging.info("Cleaning up all log files in the logs directory.")
-        for f in os.listdir(LOGS_DIR):
-            file_path = os.path.join(LOGS_DIR, f)
-            try:
-                if os.path.isfile(file_path):
-                    os.remove(file_path)
-            except OSError as e:
-                logging.error(f"Error during log file cleanup: {e}")
+        # Remove only this task's log. Never wipe other log files.
+        try:
+            if os.path.isfile(log_file_path):
+                os.remove(log_file_path)
+        except (OSError, UnboundLocalError) as e:
+            logging.warning(f"Could not remove task log: {e}")
 
         if task_id in active_tasks:
-            logging.info(f"Cleaning up video files for task `{task_id}`.")
-            for f in os.listdir(VIDEO_DIR):
-                file_path = os.path.join(VIDEO_DIR, f)
-                try:
-                    if os.path.isfile(file_path):
-                        os.remove(file_path)
-                except OSError as e:
-                    logging.error(f"Error during file cleanup: {e}")
+            task_info = active_tasks[task_id]
+            if task_info.get('upload_success'):
+                # Delete only files created by this task, and only after a
+                # confirmed Telegram upload or successful GoFile upload.
+                for file_path in set(task_info.get('owned_files', [])):
+                    try:
+                        if os.path.isfile(file_path):
+                            os.remove(file_path)
+                    except OSError as e:
+                        logging.error(f"Could not clean uploaded task file {file_path}: {e}")
+            else:
+                logging.warning(
+                    f"Keeping task {task_id} output because delivery was not confirmed. "
+                    "Files are left in place for recovery."
+                )
             del active_tasks[task_id]
 
 async def download_worker():
