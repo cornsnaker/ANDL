@@ -245,13 +245,14 @@ def add_subscription(service: str, catalogue: dict[str, Any], chat_id: int, user
         sub_id = cur.lastrowid
         for season in catalogue["seasons"]:
             for ep in season["episodes"]:
-                if not ep["dubs"]:
-                    continue
+                # Baseline every known episode, including episodes whose audio
+                # metadata is currently empty. Otherwise a later dub/metadata
+                # refresh can make an old episode look newly released.
                 db.execute(
                     "INSERT OR IGNORE INTO episodes(subscription_id,season_id,season_number,episode_number,title,available_dubs,state,last_checked) "
                     "VALUES(?,?,?,?,?,?,?,?)",
                     (sub_id, season["season_id"], season["season_number"], ep["episode_number"],
-                     ep["title"], json.dumps(ep["dubs"]), "baseline", now),
+                     ep["title"], json.dumps(sorted(set(ep["dubs"]))), "baseline", now),
                 )
         return int(sub_id)
 
