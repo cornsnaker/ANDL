@@ -205,6 +205,10 @@ def auto_rename_with_anitopy(file_path: str, service: str = "crunchy") -> Tuple[
         service_prefix = "HD" if service.lower() == "hidive" else "CR"
         disk_name = f"{service_prefix}_{safe_title}_S{season}E{episode}_{resolution}.mkv"
         new_file_path = os.path.join(os.path.dirname(file_path), disk_name)
+        # Never let a repeated episode download overwrite an earlier local copy.
+        if os.path.exists(new_file_path) and os.path.abspath(new_file_path) != os.path.abspath(file_path):
+            stem, ext = os.path.splitext(new_file_path)
+            new_file_path = f"{stem}_{int(time.time() * 1000)}{ext}"
         
         # Build PRETTY display name for Telegram (with proper formatting)
         # Clean the shortened title for display - remove ONLY truly problematic chars but keep readable ones
