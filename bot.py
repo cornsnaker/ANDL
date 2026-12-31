@@ -1886,6 +1886,9 @@ async def bash_command(client, message):
             await message.reply_text(key + " = " + str(value)[:180])
         return
     if action == "set":
+        if message.chat.type != "private":
+            await message.reply_text("For safety, edit .env settings only in a private chat with the bot.")
+            return
         raw = message.text.split(maxsplit=3)
         if len(raw) != 4:
             await message.reply_text("Usage: /bash env set KEY VALUE")
