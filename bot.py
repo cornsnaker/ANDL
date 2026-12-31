@@ -5,12 +5,13 @@ import time
 import logging
 import asyncio
 import re
+import shutil
 import anitopy
 import requests
 from pyrogram import Client, filters
 from pyrogram.errors import FloodWait, MessageNotModified, PeerIdInvalid
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
-from dotenv import load_dotenv
+from dotenv import load_dotenv, set_key
 from typing import Optional, Tuple, Dict, Any
 from types import SimpleNamespace
 from pymongo import MongoClient
@@ -25,6 +26,12 @@ load_dotenv()
 
 # Import after dotenv so AUTO_* settings are read from .env.
 import auto_download
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+ENV_FILE = os.path.join(BASE_DIR, '.env')
+ASSET_UPLOAD_DIRS = {'widevine': 'widevine', 'playready': 'playready'}
+ENV_EDITABLE_KEYS = {'ADMIN_IDS','DB_CHANNEL_ID','MONGO_URL','VIDEO_DIR','LOGS_DIR','CHAPTERS_FILE','VMUX_TIMEOUT','MAX_QUEUE_SIZE','AUTO_DB_PATH','AUTO_CHECK_INTERVAL','AUTO_CATALOGUE_TIMEOUT','GIT_UPDATE_DIR'}
+MAX_ASSET_UPLOAD_BYTES = 250 * 1024 * 1024
 
 # Get environment variables
 API_ID = int(os.getenv("API_ID"))
@@ -61,6 +68,7 @@ active_tasks: Dict[int, Dict[str, Any]] = {}
 task_counter = 0
 worker_running = False
 auto_monitor_task = None
+pending_asset_uploads: Dict[Tuple[int, int], str] = {}
 auto_download.init_db()
 
 # Simple cache for AniList cover images
@@ -117,9 +125,14 @@ def remove_permitted_user(user_id: int):
         return True
     return False
 
+def is_admin(user_id: int) -> bool:
+    """Only owner and configured admins can run server-maintenance actions."""
+    return user_id in [OWNER_ID] + ADMIN_IDS
+
+
 def is_permitted(user_id: int) -> bool:
     """Checks if a user is permitted to use the bot."""
-    return user_id in [OWNER_ID] + ADMIN_IDS or user_id in get_permitted_users()
+    return is_admin(user_id) or user_id in get_permitted_users()
 
 
 def can_manage_task(task_info: Dict[str, Any], user_id: int) -> bool:
@@ -1802,6 +1815,163 @@ async def unpermit_user(client, message):
     except ValueError:
         await message.reply_text("❌ Invalid user ID. Please provide a valid integer.")
 
+@app.on_message(filters.command("gitpull"))
+async def gitpull_command(client, message):
+    if not is_admin(message.from_user.id):
+        await message.reply_text("Admin only.")
+        return
+    update_dir = os.path.abspath(os.getenv("GIT_UPDATE_DIR", BASE_DIR))
+    if not os.path.isdir(os.path.join(update_dir, ".git")):
+        await message.reply_text("No Git checkout at " + update_dir + ". Configure GIT_UPDATE_DIR with /bash env set.")
+        return
+    status = await message.reply_text("Checking Git working tree...")
+    try:
+        def run_git(args):
+            return subprocess.run(["git", "-C", update_dir] + args, capture_output=True, text=True, timeout=120, check=False)
+        branch = run_git(["branch", "--show-current"])
+        if branch.returncode or branch.stdout.strip() != "feature/range-support-stability":
+            raise RuntimeError("Checkout must be on feature/range-support-stability. Current: " + branch.stdout.strip())
+        dirty = run_git(["status", "--porcelain"])
+        if dirty.returncode or dirty.stdout.strip():
+            raise RuntimeError("Working tree is dirty or Git status failed. No files were changed.")
+        fetched = run_git(["fetch", "origin", "feature/range-support-stability"])
+        if fetched.returncode:
+            raise RuntimeError(fetched.stderr.strip() or "Git fetch failed.")
+        pulled = run_git(["pull", "--ff-only", "origin", "feature/range-support-stability"])
+        if pulled.returncode:
+            raise RuntimeError(pulled.stderr.strip() or "Fast-forward pull failed.")
+        await safe_edit_message(status, "Git update complete in " + update_dir + ". " + (pulled.stdout.strip() or "Already up to date.") + "\nRestart the bot to load changes.")
+    except Exception as e:
+        logging.exception("Git update failed.")
+        await safe_edit_message(status, "Git update stopped safely: " + str(e)[:2200])
+
+
+@app.on_message(filters.command("bash"))
+async def bash_command(client, message):
+    if not is_admin(message.from_user.id):
+        await message.reply_text("Admin only.")
+        return
+    args = message.command[1:]
+    if not args or args[0].lower() == "help":
+        await message.reply_text("/bash env list\n/bash env get KEY\n/bash env set KEY VALUE\nArbitrary shell execution is disabled. Use /gitpull for updates.")
+        return
+    if args[0].lower() != "env":
+        await message.reply_text("Usage: /bash env list | /bash env get KEY | /bash env set KEY VALUE")
+        return
+    from dotenv import dotenv_values
+    values = dotenv_values(ENV_FILE)
+    action = args[1].lower() if len(args) > 1 else "list"
+    if action == "list":
+        lines = ["Editable .env settings:"]
+        for key in sorted(ENV_EDITABLE_KEYS):
+            value = values.get(key)
+            if value is None:
+                continue
+            if any(secret in key for secret in ("TOKEN", "HASH", "URL")):
+                value = "[hidden]"
+            lines.append(key + " = " + str(value)[:160])
+        await message.reply_text("\n".join(lines))
+        return
+    if action == "get":
+        if len(args) != 3 or args[2].upper() not in ENV_EDITABLE_KEYS:
+            await message.reply_text("Usage: /bash env get KEY")
+            return
+        key = args[2].upper()
+        value = values.get(key)
+        if value is None:
+            await message.reply_text(key + " is not set.")
+        elif any(secret in key for secret in ("TOKEN", "HASH", "URL")):
+            await message.reply_text(key + " is set; value hidden.")
+        else:
+            await message.reply_text(key + " = " + str(value)[:180])
+        return
+    if action == "set":
+        raw = message.text.split(maxsplit=3)
+        if len(raw) != 4:
+            await message.reply_text("Usage: /bash env set KEY VALUE")
+            return
+        key, value = raw[2].upper(), raw[3].strip()
+        if key not in ENV_EDITABLE_KEYS:
+            await message.reply_text("That setting is not editable through Telegram.")
+            return
+        if not value or "\n" in value or "\r" in value or len(value) > 2000:
+            await message.reply_text("Value is empty, too long, or contains a newline.")
+            return
+        if os.path.exists(ENV_FILE):
+            shutil.copy2(ENV_FILE, ENV_FILE + ".bak")
+        set_key(ENV_FILE, key, value, quote_mode="always")
+        await message.reply_text("Updated " + key + " in .env. Backup: .env.bak. Restart the bot for changes to take effect. Secret values are never echoed.")
+        return
+    await message.reply_text("Usage: /bash env list | /bash env get KEY | /bash env set KEY VALUE")
+
+
+@app.on_message(filters.command("upload"))
+async def upload_asset_command(client, message):
+    if not is_admin(message.from_user.id):
+        await message.reply_text("Admin only.")
+        return
+    if message.chat.type != "private":
+        await message.reply_text("For safety, upload assets in a private chat with the bot.")
+        return
+    args = message.command[1:]
+    if len(args) != 1 or args[0].lower() not in ASSET_UPLOAD_DIRS:
+        await message.reply_text("Usage: /upload widevine or /upload playready")
+        return
+    folder = args[0].lower()
+    pending_asset_uploads[(message.chat.id, message.from_user.id)] = folder
+    await message.reply_text("Send one file now. It will be saved in " + folder + "/. Existing files will not be overwritten.")
+
+
+@app.on_message(filters.document & filters.private & filters.create(
+    lambda _, __, msg: msg.from_user is not None and (msg.chat.id, msg.from_user.id) in pending_asset_uploads
+))
+async def receive_asset_upload(client, message):
+    key = (message.chat.id, message.from_user.id)
+    if not is_admin(message.from_user.id):
+        pending_asset_uploads.pop(key, None)
+        return
+    media = message.document
+    if not media or not media.file_name:
+        await message.reply_text("Send the asset as a document with a filename.")
+        return
+    if (media.file_size or 0) > MAX_ASSET_UPLOAD_BYTES:
+        pending_asset_uploads.pop(key, None)
+        await message.reply_text("File exceeds the 250 MB limit.")
+        return
+    folder = pending_asset_uploads.get(key)
+    if folder not in ASSET_UPLOAD_DIRS:
+        return
+    filename = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(media.file_name))
+    if not filename or filename in (".", ".."):
+        await message.reply_text("Invalid filename.")
+        return
+    destination_dir = os.path.abspath(os.path.join(BASE_DIR, ASSET_UPLOAD_DIRS[folder]))
+    os.makedirs(destination_dir, mode=0o700, exist_ok=True)
+    destination = os.path.abspath(os.path.join(destination_dir, filename))
+    if os.path.commonpath([destination_dir, destination]) != destination_dir:
+        await message.reply_text("Invalid destination.")
+        return
+    if os.path.exists(destination):
+        await message.reply_text("A file with that name already exists; rename it first. Existing assets are never overwritten.")
+        return
+    status = await message.reply_text("Receiving " + filename + "...")
+    try:
+        downloaded = await message.download(file_name=destination)
+        if not downloaded or not os.path.isfile(destination):
+            raise RuntimeError("Telegram download did not produce a file.")
+        os.chmod(destination, 0o600)
+        pending_asset_uploads.pop(key, None)
+        await safe_edit_message(status, "Saved " + filename + " to " + folder + "/.")
+    except Exception as e:
+        try:
+            if os.path.isfile(destination):
+                os.remove(destination)
+        except OSError:
+            pass
+        logging.exception("Asset upload failed.")
+        await safe_edit_message(status, "Upload failed: " + str(e)[:700])
+
+
 @app.on_message(filters.command("start"))
 async def start_command(client, message):
     """Sends a welcome message with an interactive button menu."""
@@ -1855,6 +2025,10 @@ async def help_command(client, message):
         "`/queue` - View download queue\n"
         "`/cancel [task_id]` - Cancel a task by ID\n"
         "`/auto` - Manage automatic episode and dub monitoring\n\n"
+        "🛠 **Admin Maintenance**\n"
+        "`/gitpull` - Safely fast-forward the configured Git branch\n"
+        "`/bash` - Restricted .env editor (no arbitrary shell)\n"
+        "`/upload widevine` or `/upload playready` - Upload assets to their folders\n\n"
         "📊 **Information**\n"
         "`/stats` - View download statistics\n\n"
         "👤 **Admin Only**\n"
