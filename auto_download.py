@@ -23,6 +23,7 @@ CR_SEASON = re.compile(r"^\[S:(?P<id>\w+)\]\s+(?P<title>.+?)\s+\(Season:\s*(?P<n
 CR_EPISODE = re.compile(r"^\[(?P<kind>E|S)(?P<number>\d+)\]\s+(?P<title>.+)$", re.I)
 HD_SERIES = re.compile(r"^\[Z\.(?P<id>\d+)\]\s+(?P<title>.+?)\s+\(\d+\s+Seasons?\)", re.I)
 HD_SEASON = re.compile(r"^\[S\.(?P<id>\d+)\]\s+Season\s+(?P<number>\d+)(?:\s+[^()]*)?\s+\((?P<count>\d+)\s+(?:Episodes?|Eps?)\)", re.I)
+HD_SPECIAL_SEASON = re.compile(r"^\[S\.\d+\]\s+(?:Season\s+\d+\s+)?(?:OVA|OAD|ONA|Specials?|Recap|Compilation|Summary|Movie|Film)\s*\(\d+\s+(?:Episodes?|Eps?)\)", re.I)
 HD_EPISODE = re.compile(r"^\[E\.(?P<id>\d+)\]\s+(?P<title>.+)$", re.I)
 HD_FLAT = re.compile(r"^\[S(?P<season>\d{1,3})\s*E(?P<number>\d{1,4}(?:\.\d+)?)\]", re.I)
 SPECIAL = re.compile(r"\b(OVA|OAD|ONA|specials?|recap|compilation|summary|movie|film)\b", re.I)
@@ -148,6 +149,10 @@ def parse_catalogue(service: str, output: str) -> dict[str, Any]:
                 series_id, series_title = m.group("id"), m.group("title").strip()
                 current_season = None
                 continue
+            if HD_SPECIAL_SEASON.match(line):
+                commit_episode()
+                current_season = None
+                continue
             m = HD_SEASON.match(line)
             if m and series_id:
                 commit_episode()
@@ -168,6 +173,8 @@ def parse_catalogue(service: str, output: str) -> dict[str, Any]:
                 continue
             m = HD_FLAT.match(line)
             if m:
+                # Flat download-number rows follow the hierarchical episode tree.
+                commit_episode()
                 number = m.group("number")
                 if "." not in number:
                     flat_numbers.setdefault(int(m.group("season")), []).append(int(number))
