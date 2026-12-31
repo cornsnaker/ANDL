@@ -48,7 +48,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Create necessary directories
-RUN mkdir -p ./videos ./logs \
+RUN mkdir -p ./videos ./logs ./auto-data \
     && chmod +x run.sh \
     && useradd --system --create-home --home-dir /home/andl --shell /usr/sbin/nologin andl \
     && chown -R andl:andl /app
