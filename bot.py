@@ -2034,10 +2034,18 @@ async def auto_command(client, message):
         if len(args) != 2 or not args[1].isdigit():
             await message.reply_text("Usage: `/auto remove ID`")
             return
+        subscription_id = int(args[1])
         removed = await asyncio.to_thread(
-            auto_download.remove_subscription, int(args[1]), message.chat.id
+            auto_download.remove_subscription, subscription_id, message.chat.id
         )
-        await message.reply_text("✅ Subscription removed." if removed else "❌ Subscription not found in this chat.")
+        if removed:
+            # Stop queued jobs for this subscription; an already-running download
+            # is allowed to finish safely and will not recreate the removed record.
+            for task_info in active_tasks.values():
+                job = task_info.get("auto_job")
+                if job and job.get("subscription_id") == subscription_id and task_info.get("status") == "queued":
+                    task_info["status"] = "cancelled"
+        await message.reply_text("✅ Subscription removed. Queued jobs were cancelled." if removed else "❌ Subscription not found in this chat.")
         return
 
     if action == "check":
