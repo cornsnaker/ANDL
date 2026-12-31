@@ -115,7 +115,12 @@ pip install -r requirements.txt
 | `/queue` | View active and queued tasks |
 | `/cancel <task_id>` | Cancel an owned task (admins can cancel any task) |
 | `/stats` | MongoDB download statistics |
-| `/auto` | Show automatic-monitor commands and current subscriptions |\n| `/auto add cr <series_id>` | Monitor a Crunchyroll series (current catalogue is baseline only) |\n| `/auto add hd <series_id>` | Monitor a HIDIVE series (current catalogue is baseline only) |\n| `/auto list` | List subscriptions in this chat |\n| `/auto remove <id>` | Remove a subscription |\n| `/auto check` | Check provider catalogues immediately |
+| `/auto` | Show automatic-monitor commands and current subscriptions |
+| `/auto add cr <series_id>` | Monitor a Crunchyroll series (current catalogue is baseline only) |
+| `/auto add hd <series_id>` | Monitor a HIDIVE series (current catalogue is baseline only) |
+| `/auto list` | List subscriptions in this chat |
+| `/auto remove <id>` | Remove a subscription |
+| `/auto check` | Check provider catalogues immediately |
 
 Owner/admin commands: `/permit`, `/unpermit` and `/broadcast`.
 
