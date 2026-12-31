@@ -14,7 +14,6 @@ from dotenv import load_dotenv
 from typing import Optional, Tuple, Dict, Any
 from types import SimpleNamespace
 from pymongo import MongoClient
-import auto_download
 from requests_toolbelt import MultipartEncoder, MultipartEncoderMonitor
 import progress_utils
 
@@ -23,6 +22,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 
 # Load environment variables from .env file
 load_dotenv()
+
+# Import after dotenv so AUTO_* settings are read from .env.
+import auto_download
 
 # Get environment variables
 API_ID = int(os.getenv("API_ID"))
