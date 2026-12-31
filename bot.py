@@ -1784,7 +1784,8 @@ async def unpermit_user(client, message):
 @app.on_message(filters.command("start"))
 async def start_command(client, message):
     """Sends a welcome message with an interactive button menu."""
-    ensure_auto_monitor()
+    if is_permitted(message.from_user.id):
+        ensure_auto_monitor()
     welcome_text = (
         "🎬 **Welcome to ANILA!**\n\n"
         "Your advanced anime download assistant for Crunchyroll and HIDIVE.\n\n"
