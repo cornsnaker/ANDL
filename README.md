@@ -78,6 +78,8 @@ docker run -it --rm -v andl-config:/app/config --entrypoint ./aniDL andl --servi
 docker run -d --name andl --restart unless-stopped \
   --env-file .env \
   -v andl-config:/app/config \
+  -v andl-auto-data:/app/auto-data \
+  -e AUTO_DB_PATH=/app/auto-data/auto_downloads.sqlite3 \
   -v "$PWD/widevine:/app/widevine:ro" \
   andl
 docker logs -f andl
