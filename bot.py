@@ -1704,6 +1704,14 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                     logging.error(f"Failed to update automatic episode state: {e}")
             del active_tasks[task_id]
 
+def ensure_download_worker():
+    """Start exactly one serial worker, even when several auto jobs arrive together."""
+    global worker_running
+    if not worker_running:
+        worker_running = True
+        asyncio.create_task(download_worker())
+
+
 async def download_worker():
     """Worker function to process items from the download queue."""
     global worker_running
@@ -1776,6 +1784,7 @@ async def unpermit_user(client, message):
 @app.on_message(filters.command("start"))
 async def start_command(client, message):
     """Sends a welcome message with an interactive button menu."""
+    ensure_auto_monitor()
     welcome_text = (
         "🎬 **Welcome to ANILA!**\n\n"
         "Your advanced anime download assistant for Crunchyroll and HIDIVE.\n\n"
@@ -1879,8 +1888,7 @@ def enqueue_auto_job(job: Dict[str, Any]) -> bool:
         "auto_job": job, "upload_success": False,
     }
     download_queue.put_nowait((task_id, message, job["series_id"], options))
-    if not worker_running:
-        asyncio.create_task(download_worker())
+    ensure_download_worker()
     logging.info(
         "Queued automatic %s episode %s S%sE%s (%s).",
         service, job["series_title"], job["season_number"], job["episode_number"], job["kind"]
