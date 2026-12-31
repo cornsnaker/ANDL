@@ -65,6 +65,9 @@ LOGS_DIR=./logs
 CHAPTERS_FILE=./chapters.txt
 VMUX_TIMEOUT=900
 MAX_QUEUE_SIZE=20
+AUTO_DB_PATH=./auto_downloads.sqlite3
+AUTO_CHECK_INTERVAL=900
+AUTO_CATALOGUE_TIMEOUT=180
 ```
 
 ### Run with Docker
@@ -111,7 +114,8 @@ pip install -r requirements.txt
 | `/animux <series_id> [options]` | Custom audio muxing |
 | `/queue` | View active and queued tasks |
 | `/cancel <task_id>` | Cancel an owned task (admins can cancel any task) |
-| `/stats` | MongoDB download statistics |\n| `/auto` | Show automatic-monitor commands and current subscriptions |\n| `/auto add cr <series_id>` | Monitor a Crunchyroll series (current catalogue is baseline only) |\n| `/auto add hd <series_id>` | Monitor a HIDIVE series (current catalogue is baseline only) |\n| `/auto list` | List subscriptions in this chat |\n| `/auto remove <id>` | Remove a subscription |\n| `/auto check` | Check provider catalogues immediately |
+| `/stats` | MongoDB download statistics |
+| `/auto` | Show automatic-monitor commands and current subscriptions |\n| `/auto add cr <series_id>` | Monitor a Crunchyroll series (current catalogue is baseline only) |\n| `/auto add hd <series_id>` | Monitor a HIDIVE series (current catalogue is baseline only) |\n| `/auto list` | List subscriptions in this chat |\n| `/auto remove <id>` | Remove a subscription |\n| `/auto check` | Check provider catalogues immediately |
 
 Owner/admin commands: `/permit`, `/unpermit` and `/broadcast`.
 
