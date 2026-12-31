@@ -1146,7 +1146,12 @@ async def process_download_task(client, message, anime_id: str, other_options: s
     # Each queue item owns only files created during its own download.
     os.makedirs(VIDEO_DIR, exist_ok=True)
     os.makedirs(LOGS_DIR, exist_ok=True)
-    preexisting_video_files = set(os.listdir(VIDEO_DIR))
+    preexisting_video_files = {}
+    for name in os.listdir(VIDEO_DIR):
+        path = os.path.join(VIDEO_DIR, name)
+        if os.path.isfile(path):
+            stat = os.stat(path)
+            preexisting_video_files[name] = (stat.st_mtime_ns, stat.st_size)
     active_tasks[task_id]['owned_files'] = []
     active_tasks[task_id]['upload_success'] = False
 
@@ -1182,8 +1187,14 @@ async def process_download_task(client, message, anime_id: str, other_options: s
             created_video_files = [
                 os.path.join(VIDEO_DIR, name)
                 for name in os.listdir(VIDEO_DIR)
-                if name not in preexisting_video_files
-                and os.path.isfile(os.path.join(VIDEO_DIR, name))
+                if os.path.isfile(os.path.join(VIDEO_DIR, name))
+                and (
+                    name not in preexisting_video_files
+                    or (
+                        os.stat(os.path.join(VIDEO_DIR, name)).st_mtime_ns,
+                        os.stat(os.path.join(VIDEO_DIR, name)).st_size,
+                    ) != preexisting_video_files[name]
+                )
             ]
             active_tasks[task_id]['owned_files'].extend(created_video_files)
             new_mkv_files = [p for p in created_video_files if p.lower().endswith(".mkv")]
