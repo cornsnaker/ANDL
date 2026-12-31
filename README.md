@@ -120,6 +120,7 @@ pip install -r requirements.txt
 | `/auto add cr <series_id>` | Monitor a Crunchyroll series (current catalogue is baseline only) |
 | `/auto add hd <series_id>` | Monitor a HIDIVE series (current catalogue is baseline only) |
 | `/auto list` | List subscriptions in this chat |
+| `/auto baseline <id>` | Treat the current catalogue as the baseline for an existing subscription; preserves completed downloads |
 | `/auto remove <id>` | Remove a subscription |
 | `/auto check` | Check provider catalogues immediately |
 | `/gitpull` | Admin-only fast-forward update of the configured Git checkout (clean tree required) |
