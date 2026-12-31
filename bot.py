@@ -2978,9 +2978,9 @@ async def cancel_all_tasks(client, message):
     total = cancelled_queued + cancelled_active
     if total:
         await message.reply_text(
-            "🛑 **Cancel All**\\n\\n"
-            f"✅ Queued tasks cancelled: {cancelled_queued}\\n"
-            f"⚠️ Active tasks marked/stopped: {cancelled_active}\\n\\n"
+            "🛑 **Cancel All**\n\n"
+            f"✅ Queued tasks cancelled: {cancelled_queued}\n"
+            f"⚠️ Active tasks marked/stopped: {cancelled_active}\n\n"
             "Active uploads may take a moment to stop."
         )
     else:
