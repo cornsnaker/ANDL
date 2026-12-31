@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Crunchyroll · HIDIVE · Telegram · aniDL</strong><br>
-  A self-hosted Telegram interface for anime downloads, track muxing and release-workflow management.
+  A self-hosted Telegram interface for anime downloads, track muxing and automatic episode/dub monitoring.
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 
 ANDL (Telegram display name: **ANILA**) is a Python/Pyrogram bot that runs the [aniDL / multi-downloader-nx](https://github.com/anidl/multi-downloader-nx) CLI for Crunchyroll and HIDIVE. It manages a download queue, post-processes MKV files, supports custom audio/video muxing, and sends completed files or large-file links back through Telegram.
 
-> **Current scope:** this branch improves the existing manual download bot and documents the automatic-release workflow requested for a future implementation. The scheduled release monitor is **not yet active**; no background auto-download is started simply by deploying this branch.
+> **Current scope:** manual downloads and an opt-in provider-catalogue monitor are supported. Automatic monitoring begins when the bot receives `/start` or `/auto`; subscriptions and per-episode state persist in SQLite.
 
 ## Feature set
 
@@ -33,7 +33,7 @@ ANDL (Telegram display name: **ANILA**) is a Python/Pyrogram bot that runs the [
 | Metadata | AniList cover lookup and filename normalization |
 | Delivery | Telegram upload; GoFile link for files beyond Telegram's upload path |
 | Access control | Owner, admins and permitted-user list |
-| Persistence | Optional MongoDB download statistics |
+| Persistence | SQLite automatic subscriptions and per-episode track state; optional MongoDB download statistics |
 
 ## Quick start
 
@@ -109,7 +109,7 @@ pip install -r requirements.txt
 | `/animux <series_id> [options]` | Custom audio muxing |
 | `/queue` | View active and queued tasks |
 | `/cancel <task_id>` | Cancel an owned task (admins can cancel any task) |
-| `/stats` | MongoDB download statistics |
+| `/stats` | MongoDB download statistics |\n| `/auto` | Show automatic-monitor commands and current subscriptions |\n| `/auto add cr <series_id>` | Monitor a Crunchyroll series (current catalogue is baseline only) |\n| `/auto add hd <series_id>` | Monitor a HIDIVE series (current catalogue is baseline only) |\n| `/auto list` | List subscriptions in this chat |\n| `/auto remove <id>` | Remove a subscription |\n| `/auto check` | Check provider catalogues immediately |
 
 Owner/admin commands: `/permit`, `/unpermit` and `/broadcast`.
 
@@ -179,7 +179,7 @@ The intended policy and technical design are documented in **[Automatic release 
 - **Crunchyroll:** Japanese + English + Hindi audio targets; all available subtitles.
 - **HIDIVE:** Japanese + English audio targets only; all available subtitles; no Hindi checks.
 - A release calendar is a discovery/scheduling hint, not proof that an episode or dub is playable. The provider's authenticated aniDL catalogue must confirm availability before a download is queued.
-- The monitor, per-episode language state, retry worker and Telegram management commands are not implemented in this branch yet.
+- `/auto add` records the currently visible catalogue as a baseline; it does not download an existing season. Later scans queue newly listed episodes.\n- The monitor checks English and Hindi additions on Crunchyroll episodes already delivered by the monitor; HIDIVE checks English only. A dub update is delivered as a new complete file; the earlier Telegram/GoFile delivery remains available.\n- Automatic jobs use the same serial download worker as manual jobs. The monitor is opt-in and polls the authenticated aniDL catalogue at a configurable interval.\n- Catalogue parsing depends on aniDL's human-readable output format. Check `/auto check` after upgrading aniDL and review the bot log if a provider changes that output.
 
 ## Configuration reference
 
@@ -196,7 +196,7 @@ The intended policy and technical design are documented in **[Automatic release 
 | `LOGS_DIR` | `./logs` | aniDL logs; cleaned after each task |
 | `CHAPTERS_FILE` | `./chapters.txt` | Optional MKVToolNix chapters file |
 | `VMUX_TIMEOUT` | `900` | Seconds to wait for replacement video |
-| `MAX_QUEUE_SIZE` | `20` | Maximum active + queued tasks |
+| `MAX_QUEUE_SIZE` | `20` | Maximum active + queued tasks |\n| `AUTO_DB_PATH` | `./auto_downloads.sqlite3` | SQLite database for subscriptions and episode/dub state |\n| `AUTO_CHECK_INTERVAL` | `900` | Seconds between provider catalogue checks (minimum 300 seconds) |\n| `AUTO_CATALOGUE_TIMEOUT` | `180` | Timeout in seconds for each aniDL catalogue query |
 
 aniDL defaults live in `config/cli-defaults.yml`; output paths are configured in `config/dir-path.yml`.
 
