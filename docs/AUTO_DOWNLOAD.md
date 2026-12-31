@@ -52,7 +52,7 @@ The monitor starts when the bot receives `/start` or `/auto`, and then checks su
 
 ## Safe file cleanup
 
-The manual and automatic download paths share the same serial worker. Each task snapshots the files present before its download and tracks only its own generated outputs. It deletes those outputs only after Telegram delivery or a successful GoFile upload is confirmed.
+The manual and automatic download paths share the same serial worker. Each task snapshots the files present before its download and tracks only files it creates or changes. It deletes those task-owned outputs only after Telegram delivery or a successful GoFile upload is confirmed.
 
 - Files that existed before the task are never swept up.
 - Failed or interrupted deliveries leave their output files in `VIDEO_DIR` for recovery.
