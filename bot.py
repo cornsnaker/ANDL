@@ -1240,6 +1240,13 @@ async def process_download_task(client, message, anime_id: str, other_options: s
                         display_name = os.path.basename(renamed_file)
                     active_tasks[task_id]['display_name'] = display_name
                 
+                # Track the final renamed path too (the fallback renamer can
+                # return a different path from the original aniDL output).
+                if renamed_file:
+                    active_tasks[task_id]['owned_files'].append(renamed_file)
+                if thumbnail_path:
+                    active_tasks[task_id]['owned_files'].append(thumbnail_path)
+
                 # --- Subtitle and Chapter Muxing (Conditional) ---
                 if is_sign_command:
                     await safe_edit_message(status_message, "✅ Download complete! Muxing subtitles and chapters...", reply_markup=None)
