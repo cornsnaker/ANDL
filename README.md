@@ -190,7 +190,10 @@ The intended policy and technical design are documented in **[Automatic release 
 - **Crunchyroll:** Japanese + English + Hindi audio targets; all available subtitles.
 - **HIDIVE:** Japanese + English audio targets only; all available subtitles; no Hindi checks.
 - A release calendar is a discovery/scheduling hint, not proof that an episode or dub is playable. The provider's authenticated aniDL catalogue must confirm availability before a download is queued.
-- `/auto add` records the currently visible catalogue as a baseline; it does not download an existing season. Later scans queue newly listed episodes.\n- The monitor checks English and Hindi additions on Crunchyroll episodes already delivered by the monitor; HIDIVE checks English only. A dub update is delivered as a new complete file; the earlier Telegram/GoFile delivery remains available.\n- Automatic jobs use the same serial download worker as manual jobs. The monitor is opt-in and polls the authenticated aniDL catalogue at a configurable interval.\n- Catalogue parsing depends on aniDL's human-readable output format. Check `/auto check` after upgrading aniDL and review the bot log if a provider changes that output.
+- `/auto add` records the currently visible catalogue as a baseline; it does not download an existing season. Later scans queue newly listed episodes.
+- The monitor checks English and Hindi additions on Crunchyroll episodes already delivered by the monitor; HIDIVE checks English only. A dub update is delivered as a new complete file; the earlier Telegram/GoFile delivery remains available.
+- Automatic jobs use the same serial download worker as manual jobs. The monitor is opt-in and polls the authenticated aniDL catalogue at a configurable interval.
+- Catalogue parsing depends on aniDL's human-readable output format. Check `/auto check` after upgrading aniDL and review the bot log if a provider changes that output.
 
 ## Configuration reference
 
@@ -220,6 +223,7 @@ aniDL defaults live in `config/cli-defaults.yml`; output paths are configured in
 ANDL/
 ├── bot.py
 ├── progress_utils.py
+├── auto_download.py
 ├── requirements.txt
 ├── Dockerfile
 ├── run.sh
