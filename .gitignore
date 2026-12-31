@@ -1,0 +1,27 @@
+# Secrets and authentication material
+.env
+.env.*
+*.session
+*.session-journal
+*.wvd
+*.pem
+*.key
+widevine/
+playready/
+config/
+
+# Runtime data
+videos/
+logs/
+auto-data/
+*.sqlite3
+*.sqlite3-*
+permitted_users.txt
+anime_bot.session*
+
+# Python caches and local environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.DS_Store
