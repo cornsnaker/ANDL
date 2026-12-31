@@ -207,7 +207,10 @@ The intended policy and technical design are documented in **[Automatic release 
 | `LOGS_DIR` | `./logs` | aniDL logs; only the task's `latest.log` is removed, other logs are retained |
 | `CHAPTERS_FILE` | `./chapters.txt` | Optional MKVToolNix chapters file |
 | `VMUX_TIMEOUT` | `900` | Seconds to wait for replacement video |
-| `MAX_QUEUE_SIZE` | `20` | Maximum active + queued tasks |\n| `AUTO_DB_PATH` | `./auto_downloads.sqlite3` | SQLite database for subscriptions and episode/dub state |\n| `AUTO_CHECK_INTERVAL` | `900` | Seconds between provider catalogue checks (minimum 300 seconds) |\n| `AUTO_CATALOGUE_TIMEOUT` | `180` | Timeout in seconds for each aniDL catalogue query |
+| `MAX_QUEUE_SIZE` | `20` | Maximum active + queued tasks |
+| `AUTO_DB_PATH` | `./auto_downloads.sqlite3` | SQLite database for subscriptions and episode/dub state |
+| `AUTO_CHECK_INTERVAL` | `900` | Seconds between provider catalogue checks (minimum 300 seconds) |
+| `AUTO_CATALOGUE_TIMEOUT` | `180` | Timeout in seconds for each aniDL catalogue query |
 
 aniDL defaults live in `config/cli-defaults.yml`; output paths are configured in `config/dir-path.yml`.
 
