@@ -76,7 +76,7 @@ def _language_codes(raw: str) -> list[str]:
         return []
     result = []
     for token in raw.split(","):
-        cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", token.strip()).strip().lower()
+        cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", token.strip()).lstrip("☆* ").strip().lower()
         code = LANGUAGES.get(cleaned)
         if code and code not in result:
             result.append(code)
@@ -216,7 +216,10 @@ def fetch_catalogue(service: str, series_id: str) -> dict[str, Any]:
     if result.returncode != 0:
         tail = output[-1200:]
         raise RuntimeError(f"aniDL catalogue query failed (exit {result.returncode}): {tail}")
-    return parse_catalogue(service, output)
+    catalogue = parse_catalogue(service, output)
+    if str(catalogue["series_id"]).lower() != str(series_id).lower():
+        raise RuntimeError("aniDL returned a different series ID than the requested subscription")
+    return catalogue
 
 def add_subscription(service: str, catalogue: dict[str, Any], chat_id: int, user_id: int) -> int:
     now = time.time()
