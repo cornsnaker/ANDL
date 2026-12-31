@@ -2008,7 +2008,10 @@ async def auto_command(client, message):
             sub_id = await asyncio.to_thread(
                 auto_download.add_subscription, service, catalogue, message.chat.id, message.from_user.id
             )
-            episode_count = sum(len(x["episodes"]) for x in catalogue["seasons"])
+            episode_count = sum(
+                1 for season in catalogue["seasons"]
+                for episode in season["episodes"] if episode["dubs"]
+            )
             await safe_edit_message(
                 status,
                 f"✅ **Monitoring added**\n\n{catalogue['title']} · {service}\n"
