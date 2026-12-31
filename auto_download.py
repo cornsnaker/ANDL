@@ -71,6 +71,12 @@ def init_db() -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_auto_episodes_state ON episodes(state);
         """)
+        # A process restart discards the in-memory Telegram queue. Requeue any
+        # episode left marked as queued so it can be retried after restart.
+        db.execute(
+            "UPDATE episodes SET state=CASE WHEN state='queued_update' THEN 'pending_update' ELSE 'pending' END "
+            "WHERE state IN ('queued','queued_update')"
+        )
 
 def _language_codes(raw: str) -> list[str]:
     if not raw or raw.strip().lower() == "none":
