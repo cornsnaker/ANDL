@@ -9,7 +9,7 @@
   <a href="https://github.com/cornsnaker/ANDL/tree/feature/range-support-stability">Feature branch</a> ·
   <a href="https://github.com/anidl/multi-downloader-nx">aniDL upstream</a> ·
   <a href="docs/ANIDL_OPTIONS.md">CLI reference</a> ·
-  <a href="docs/AUTO_DOWNLOAD.md">Automatic release design</a>
+  <a href="docs/AUTO_DOWNLOAD.md">Automatic release monitoring</a>
 </p>
 
 ---
@@ -165,7 +165,7 @@ Example CLI options:
 --dubLang jpn eng --dlsubs all
 ```
 
-A requested language is not a promise that the provider has published it. For Crunchyroll, an episode can therefore be Japanese-only, Japanese/English dual audio, or Japanese/English/Hindi triple audio. A later dub requires a later availability check and a safe update/mux workflow; the current bot does not yet run that monitoring loop automatically.
+A requested language is not a promise that the provider has published it. For Crunchyroll, an episode can therefore be Japanese-only, Japanese/English dual audio, or Japanese/English/Hindi triple audio. The automatic monitor rechecks provider availability and sends a new complete file when a requested English/Hindi dub appears later.
 
 See [aniDL options](docs/ANIDL_OPTIONS.md) for more details.
 
@@ -204,7 +204,7 @@ The intended policy and technical design are documented in **[Automatic release 
 | `DB_CHANNEL_ID` | unset | Optional channel for download logs |
 | `MONGO_URL` | unset | Optional MongoDB connection string |
 | `VIDEO_DIR` | `./videos` | Download workspace; only files created by a task are deleted after confirmed Telegram/GoFile delivery. Existing files and undelivered outputs are preserved. |
-| `LOGS_DIR` | `./logs` | aniDL logs; cleaned after each task |
+| `LOGS_DIR` | `./logs` | aniDL logs; only the task's `latest.log` is removed, other logs are retained |
 | `CHAPTERS_FILE` | `./chapters.txt` | Optional MKVToolNix chapters file |
 | `VMUX_TIMEOUT` | `900` | Seconds to wait for replacement video |
 | `MAX_QUEUE_SIZE` | `20` | Maximum active + queued tasks |\n| `AUTO_DB_PATH` | `./auto_downloads.sqlite3` | SQLite database for subscriptions and episode/dub state |\n| `AUTO_CHECK_INTERVAL` | `900` | Seconds between provider catalogue checks (minimum 300 seconds) |\n| `AUTO_CATALOGUE_TIMEOUT` | `180` | Timeout in seconds for each aniDL catalogue query |
