@@ -219,6 +219,7 @@ The intended policy and technical design are documented in **[Automatic release 
 | `AUTO_DB_PATH` | `./auto_downloads.sqlite3` | SQLite database for subscriptions and episode/dub state |
 | `AUTO_CHECK_INTERVAL` | `900` | Seconds between provider catalogue checks (minimum 300 seconds) |
 | `AUTO_CATALOGUE_TIMEOUT` | `180` | Timeout in seconds for each aniDL catalogue query |
+| `GIT_UPDATE_DIR` | bot directory | Optional path to the Git checkout updated by `/gitpull` |
 
 aniDL defaults live in `config/cli-defaults.yml`; output paths are configured in `config/dir-path.yml`.
 
