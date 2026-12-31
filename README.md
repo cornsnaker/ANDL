@@ -25,7 +25,7 @@ ANDL (Telegram display name: **ANILA**) is a Python/Pyrogram bot that runs the [
 | Area | Included |
 |---|---|
 | Provider downloads | Crunchyroll and HIDIVE through aniDL |
-| Queue | Serial processing, progress, ETA and cancellation |
+| Queue | Serial processing, progress, ETA, cancellation and task-isolated cleanup |
 | Episode selection | Single episodes, ranges, comma-separated lists and specials |
 | Audio | Multi-language download and custom audio muxing |
 | Subtitles | aniDL subtitle selection, sign extraction and muxing |
@@ -192,7 +192,7 @@ The intended policy and technical design are documented in **[Automatic release 
 | `ADMIN_IDS` | empty | Comma-separated admin IDs |
 | `DB_CHANNEL_ID` | unset | Optional channel for download logs |
 | `MONGO_URL` | unset | Optional MongoDB connection string |
-| `VIDEO_DIR` | `./videos` | Download workspace; cleaned after each task |
+| `VIDEO_DIR` | `./videos` | Download workspace; only files created by a task are deleted after confirmed Telegram/GoFile delivery. Existing files and undelivered outputs are preserved. |
 | `LOGS_DIR` | `./logs` | aniDL logs; cleaned after each task |
 | `CHAPTERS_FILE` | `./chapters.txt` | Optional MKVToolNix chapters file |
 | `VMUX_TIMEOUT` | `900` | Seconds to wait for replacement video |
