@@ -83,7 +83,8 @@ docker run -d --name andl --restart unless-stopped \
   -v andl-config:/app/config \
   -v andl-auto-data:/app/auto-data \
   -e AUTO_DB_PATH=/app/auto-data/auto_downloads.sqlite3 \
-  -v "$PWD/widevine:/app/widevine:ro" \
+  -v andl-widevine:/app/widevine \
+  -v andl-playready:/app/playready \
   andl
 docker logs -f andl
 ```
@@ -239,7 +240,7 @@ ANDL/
     └── AUTO_DOWNLOAD.md
 ```
 
-Runtime files such as `.env`, `config/`, `widevine/`, `videos/`, `logs/` and the Pyrogram session should not be committed. The Docker build uses a `.dockerignore` file and runs the bot as a non-root user.
+Runtime files such as `.env`, `config/`, `widevine/`, `playready/`, `videos/`, `logs/` and the Pyrogram session should not be committed. Docker deployments should use persistent writable volumes for `/app/widevine` and `/app/playready` so the Telegram `/upload` command can save assets there. The Docker build uses a `.dockerignore` file and runs the bot as a non-root user.
 
 ## Troubleshooting
 
