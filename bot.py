@@ -1727,6 +1727,9 @@ async def download_worker():
             if active_tasks.get(task_id, {}).get('status') == 'cancelled':
                 logging.info(f"Skipping cancelled task `{task_id}`.")
                 await message.reply_text(f"✅ Task `{task_id}` was already cancelled and will be skipped.")
+                task_info = active_tasks.get(task_id, {})
+                if task_info.get('auto_job'):
+                    auto_download.mark_job_result(task_info['auto_job'], False)
                 download_queue.task_done()
                 if task_id in active_tasks:
                     del active_tasks[task_id]
